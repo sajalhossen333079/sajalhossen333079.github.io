@@ -1,0 +1,4 @@
+ANTOR RIFT UNIVERSAL
+Version: 1.0.0
+Release date: 2026-12-02
+Platform: React 18 + Vite 6 + Firebase Auth + Firestore

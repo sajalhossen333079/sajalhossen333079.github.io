@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return signedIn()
+        && request.auth.uid == "iG90zkJYecMxn6TznMcsmWEo0gB2";
+    }
+
+    function myAdminPath() {
+      return /databases/$(database)/documents/admins/$(request.auth.uid);
+    }
+
+    function hasAdminRecord() {
+      return signedIn() && exists(myAdminPath());
+    }
+
+    function myAdmin() {
+      return get(myAdminPath()).data;
+    }
+
+    function isEnabledAdmin() {
+      return hasAdminRecord()
+        && myAdmin().enabled == true
+        && myAdmin().role in ['coFounder', 'higherAdmin', 'admin', 'staff'];
+    }
+
+    function isCoFounder() {
+      return !isOwner()
+        && isEnabledAdmin()
+        && myAdmin().role == 'coFounder';
+    }
+
+    function hasFullAccess() {
+      return isOwner() || isCoFounder();
+    }
+
+    function hasPermission(permission) {
+      return hasFullAccess()
+        || (
+          isEnabledAdmin()
+          && myAdmin().permissions is list
+          && permission in myAdmin().permissions
+        );
+    }
+
+    function isManagedRole(role) {
+      return role in ['higherAdmin', 'admin', 'staff'];
+    }
+
+    function validAdminRecord(data) {
+      return data.keys().hasAll(['name', 'role', 'position', 'enabled', 'permissions'])
+        && data.name is string
+        && data.role in ['coFounder', 'higherAdmin', 'admin', 'staff']
+        && data.position is string
+        && data.enabled is bool
+        && data.permissions is list
+        && data.permissions.hasOnly([
+          'manageAnnouncements',
+          'viewApplications',
+          'manageApplications',
+          'manageGiveaways',
+          'manageGames',
+          'manageUpdates',
+          'manageLeadership',
+          'viewContactMessages',
+          'manageContactMessages'
+        ]);
+    }
+
+    // Public gaming catalogue.
+    match /games/{id} {
+      allow read: if true;
+      allow create, update, delete: if hasPermission('manageGames');
+    }
+
+    // Public giveaways; entries are private to authorized reviewers.
+    match /giveaways/{id} {
+      allow read: if true;
+      allow create, update, delete: if hasPermission('manageGiveaways');
+    }
+
+    match /giveawayEntries/{id} {
+      allow create: if request.resource.data.keys().hasAll([
+          'giveawayId', 'name', 'email', 'discord', 'createdAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email.size() <= 254;
+      allow read, update, delete: if hasPermission('manageGiveaways');
+    }
+
+    // News and announcements.
+    match /announcements/{id} {
+      allow read: if true;
+      allow create, update, delete: if
+        hasPermission('manageAnnouncements') || hasPermission('manageUpdates');
+    }
+
+    // Public leadership profiles.
+    match /leadership/{id} {
+      allow read: if true;
+      allow create, update, delete: if hasPermission('manageLeadership');
+    }
+
+    // Settings are available to Owner and Co-Founder.
+    match /site/settings {
+      allow read: if true;
+      allow create, update, delete: if hasFullAccess();
+    }
+
+    // Critical security rule: only the Owner can change Maintenance Mode.
+    // Co-Founder access to other website settings does not bypass this rule.
+    match /site/maintenance {
+      allow read: if true;
+      allow create, update, delete: if isOwner();
+    }
+
+    // Role documents. The Owner has final authority; Co-Founder manages
+    // only Higher Admin, Admin and Staff accounts, never itself or the Owner.
+    match /admins/{uid} {
+      allow get: if signedIn()
+        && (request.auth.uid == uid || isOwner() || isCoFounder());
+
+      allow list: if hasFullAccess();
+
+      allow create: if uid != "iG90zkJYecMxn6TznMcsmWEo0gB2"
+        && validAdminRecord(request.resource.data)
+        && (
+          isOwner()
+          || (isCoFounder() && isManagedRole(request.resource.data.role))
+        );
+
+      allow update: if uid != "iG90zkJYecMxn6TznMcsmWEo0gB2"
+        && validAdminRecord(request.resource.data)
+        && (
+          isOwner()
+          || (
+            isCoFounder()
+            && request.auth.uid != uid
+            && isManagedRole(resource.data.role)
+            && isManagedRole(request.resource.data.role)
+          )
+        );
+
+      allow delete: if uid != "iG90zkJYecMxn6TznMcsmWEo0gB2"
+        && (
+          isOwner()
+          || (
+            isCoFounder()
+            && request.auth.uid != uid
+            && isManagedRole(resource.data.role)
+          )
+        );
+    }
+
+    // Public application form; only authorized users can read submissions.
+    match /applications/{id} {
+      allow create: if request.resource.data.keys().hasAll([
+          'name', 'email', 'game', 'status', 'createdAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.game is string
+        && request.resource.data.status == 'New'
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email.size() <= 254;
+
+      allow read: if hasPermission('viewApplications')
+        || hasPermission('manageApplications');
+
+      allow update: if hasPermission('manageApplications')
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status']);
+
+      allow delete: if hasPermission('manageApplications');
+    }
+
+    // Public contact form can create a bounded message. Only assigned staff can read.
+    match /contactMessages/{id} {
+      allow create: if request.resource.data.keys().hasAll([
+          'name', 'email', 'subject', 'message', 'status', 'createdAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.subject is string
+        && request.resource.data.message is string
+        && request.resource.data.status == 'New'
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.subject.size() <= 180
+        && request.resource.data.message.size() <= 5000;
+
+      allow read: if hasPermission('viewContactMessages')
+        || hasPermission('manageContactMessages');
+
+      allow update: if hasPermission('manageContactMessages')
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status']);
+
+      allow delete: if hasPermission('manageContactMessages');
+    }
+
+    // Deny every collection/document not explicitly opened above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

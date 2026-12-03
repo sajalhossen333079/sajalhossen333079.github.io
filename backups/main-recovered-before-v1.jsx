@@ -1,0 +1,593 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot,
+  orderBy, query, serverTimestamp, setDoc, updateDoc
+} from "firebase/firestore";
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import {
+  Activity, ArrowUpRight, Bell, CheckCircle2, ChevronDown, ChevronRight,
+  CircleHelp, Clock3, ExternalLink, Gamepad2, Gift, Globe2, Instagram,
+LayoutDashboard, ListChecks, LogIn, Mail, Megaphone, Menu, MessageCircle, Plus,
+  Send, Settings, ShieldCheck, Sparkles, Star, Swords, Trash2, Trophy,
+  Users, X, Youtube, Zap
+} from "lucide-react";
+import { auth, db, firebaseReady } from "./firebase";
+import "./style.css";
+
+const DISCORD_URL = "https://discord.gg/EUERXnQb3N";
+const YOUTUBE_URL = "https://www.youtube.com/@antorrift";
+const BUSINESS_EMAIL = "antorrift@gmail.com";
+const OWNER_UID = "iG90zkJYecMxn6TznMcsmWEo0gB2";
+const LEADERSHIP_POSITIONS = ["Founder", "Co-Founder", "Higher Admin", "Admin"];
+const STAFF_PERMISSIONS = [
+  ["manageAnnouncements", "Manage Announcements"],
+  ["viewApplications", "View Applications"],
+  ["manageApplications", "Manage Applications"],
+  ["manageGiveaways", "Manage Giveaways"],
+  ["manageGames", "Manage Games"],
+  ["manageUpdates", "Manage Updates"],
+  ["manageLeadership", "Manage Leadership Profiles"],
+  ["viewContactMessages", "View Contact Messages"]
+];
+
+const starterGames = [
+  { name:"Grand Bangla RP", genre:"GTA V Roleplay", type:"Roleplay", icon:"🚔", url:"https://discord.gg/EUERXnQb3N", application:true, featured:true, description:"Join the Grand Bangla City roleplay community." },
+  { name:"Grand Theft Auto V", genre:"Open World", type:"PC", icon:"🚘", url:"https://www.rockstargames.com/gta-v", application:false, featured:true, description:"Open-world adventures and roleplay." },
+  { name:"Roblox", genre:"Online Platform", type:"Online", icon:"🧱", url:"https://www.roblox.com", application:true, featured:true, description:"Explore community games and experiences." },
+  { name:"eFootball", genre:"Football", type:"Online", icon:"⚽", url:"https://www.konami.com/efootball", application:true, featured:true, description:"Football matches and online competition." },
+  { name:"Palworld", genre:"Survival • Multiplayer", type:"Online", icon:"🌍", url:"https://store.steampowered.com/app/1623730/Palworld/", application:true, featured:false, description:"Survive, build and explore with friends." },
+  { name:"Free Fire", genre:"Battle Royale", type:"Online", icon:"🎯", url:"https://ff.garena.com", application:true, featured:false, description:"Fast-paced battle royale matches." },
+  { name:"Minecraft", genre:"Sandbox • Survival", type:"PC", icon:"⛏️", url:"https://www.minecraft.net", application:false, featured:false, description:"Build, explore and create." },
+  { name:"Schedule I", genre:"Simulation", type:"PC", icon:"🧪", url:"https://store.steampowered.com", application:false, featured:false, description:"A simulation game from the current library." },
+  { name:"Motel Manager", genre:"Management", type:"PC", icon:"🏨", url:"https://store.steampowered.com", application:false, featured:false, description:"Build and manage your motel." },
+  { name:"Cemetery Simulator", genre:"Simulation", type:"PC", icon:"🪦", url:"https://store.steampowered.com", application:false, featured:false, description:"A simulator from the gaming collection." },
+  { name:"Green Hell", genre:"Survival", type:"PC", icon:"🌿", url:"https://store.steampowered.com/app/815370/Green_Hell/", application:false, featured:false, description:"Survive in a challenging jungle." },
+  { name:"Money Simulator", genre:"Simulation", type:"PC", icon:"💰", url:"https://store.steampowered.com", application:false, featured:false, description:"A simulator from the installed games list." },
+  { name:"Mechabellum", genre:"Strategy", type:"PC", icon:"🤖", url:"https://store.steampowered.com", application:false, featured:false, description:"Strategy and tactical battles." },
+  { name:"School Teaching Simulator", genre:"Simulation", type:"PC", icon:"🏫", url:"https://store.steampowered.com", application:false, featured:false, description:"A school-themed simulation game." }
+];
+
+const starterGiveaways = [
+  { title:"ANTOR RIFT Community Giveaway", prize:"Gaming Reward", description:"A community event will be announced here. Follow the official updates for rules and dates.", status:"Coming Soon", active:true }
+];
+const starterNews = [
+  { title:"Welcome to the ANTOR RIFT universe", body:"Your central hub for gaming, live streams, community applications, giveaways and entertainment.", date:"Latest update" }
+];
+const starterSettings = {
+  interviewUrl: DISCORD_URL,
+  liveYoutube: YOUTUBE_URL,
+  liveFacebook: "",
+  liveTwitch: "",
+  heroTagline: "PLAY • FIGHT • DOMINATE",
+  applicationEmail: BUSINESS_EMAIL
+};
+
+const defaultMaintenance = {
+  enabled: false,
+  message: "We're upgrading the ANTOR RIFT experience. Please come back soon!",
+  expectedTime: "We'll be back soon."
+};
+
+async function sendEmailJs(serviceId, templateId, templateParams, publicKey) {
+  const response = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      service_id: serviceId,
+      template_id: templateId,
+      user_id: publicKey,
+      template_params: templateParams
+    })
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(detail || `EmailJS request failed (${response.status})`);
+  }
+}
+
+function App() {
+  const [section, setSection] = useState("home");
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [games, setGames] = useState(starterGames);
+  const [giveaways, setGiveaways] = useState(starterGiveaways);
+  const [news, setNews] = useState(starterNews);
+  const [settings, setSettings] = useState(starterSettings);
+  const [maintenance, setMaintenance] = useState(defaultMaintenance);
+  const [editMaintenance, setEditMaintenance] = useState(defaultMaintenance);
+  const [maintenanceLoaded, setMaintenanceLoaded] = useState(!firebaseReady);
+  const [user, setUser] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminRecord, setAdminRecord] = useState(null);
+  const [adminMembers, setAdminMembers] = useState([]);
+  const [leadership, setLeadership] = useState([]);
+  const [memberForm, setMemberForm] = useState({name:"Sajal Hossen Antor", position:"Founder", description:"Creator of ANTOR RIFT Gaming Universe.", rating:5, photoUrl:"/images/antor-profile.jpg", socialUrl:"", active:true});
+  const [staffForm, setStaffForm] = useState({uid:"", name:"", position:"Admin", permissions:[], enabled:true});
+  const [login, setLogin] = useState({email:"", password:""});
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [application, setApplication] = useState({name:"", email:"", game:"Grand Bangla RP", discord:"", message:""});
+  const [applications, setApplications] = useState([]);
+  const [activeGiveaway, setActiveGiveaway] = useState("");
+  const [entry, setEntry] = useState({name:"", email:"", discord:""});
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizDone, setQuizDone] = useState(false);
+  const [adminTab, setAdminTab] = useState("overview");
+  const [newGame, setNewGame] = useState({name:"",genre:"",type:"Online",icon:"🎮",url:"",description:"",application:false});
+  const [newPost, setNewPost] = useState({title:"",description:"",prize:""});
+  const [editSettings, setEditSettings] = useState(starterSettings);
+  const [filter, setFilter] = useState("All");
+const [contactMessage, setContactMessage] = useState({
+  name: "",
+  email: "",
+  subject: "",
+  message: ""
+});
+  const quiz = [
+    {q:"Which game is known for block-building and crafting?", a:["Minecraft","eFootball","Green Hell"], correct:0},
+    {q:"Which game is a football game?", a:["Palworld","eFootball","Roblox"], correct:1},
+    {q:"Which platform lets players create and play community experiences?", a:["Roblox","Cemetery Simulator","GTA V"], correct:0},
+    {q:"What does RP mean in GTA roleplay?", a:["Rapid Play","Roleplay","Random Points"], correct:1},
+    {q:"Which game is set around survival and creatures called Pals?", a:["Palworld","Motel Manager","eFootball"], correct:0}
+  ];
+
+ 
+useEffect(() => {
+    if (!firebaseReady) return;
+    const unsubAuth = onAuthStateChanged(auth, async current => {
+      setUser(current);
+      setIsAdmin(false);
+
+      if (current) {
+        try {
+          const adminSnap = await getDoc(doc(db, "admins", current.uid));
+          const record = adminSnap.exists() ? adminSnap.data() : null;
+          const owner = current.uid === OWNER_UID;
+          setAdminRecord(owner ? { ...(record || {}), role:"owner", enabled:true, name:"Sajal Hossen Antor" } : record);
+          setIsAdmin(owner || !!(record && record.enabled !== false && ["admin","owner","founder","coFounder","higherAdmin","staff"].includes(record.role)));
+
+        } catch (error) {
+          console.error(error);
+          setIsAdmin(false);
+          setAdminRecord(null);
+        }
+      } else {
+        setAdminRecord(null);
+      }
+    });
+        const unsubGames = onSnapshot(collection(db,"games"), snap => {
+      if (!snap.empty) setGames(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, err => setNotice("Games: " + err.message));
+
+    const unsubGiveaways = onSnapshot(collection(db,"giveaways"), snap => {
+      if (!snap.empty) setGiveaways(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, err => setNotice("Giveaways: " + err.message));
+
+    const unsubNews = onSnapshot(collection(db,"announcements"), snap => {
+      if (!snap.empty) setNews(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, err => setNotice("Updates: " + err.message));
+
+    const unsubSettings = onSnapshot(doc(db,"site","settings"), snap => {
+      if (snap.exists()) {
+        setSettings({...starterSettings,...snap.data()});
+        setEditSettings({...starterSettings,...snap.data()});
+      }
+    }, err => setNotice("Settings: " + err.message));
+
+    const unsubMaintenance = onSnapshot(doc(db,"site","maintenance"), snap => {
+      const data = snap.exists() ? snap.data() : {};
+      const nextMaintenance = {
+        enabled: data.enabled === true,
+        message: data.message || defaultMaintenance.message,
+        expectedTime: data.expectedTime || defaultMaintenance.expectedTime
+      };
+      setMaintenance(nextMaintenance);
+      setEditMaintenance(nextMaintenance);
+      setMaintenanceLoaded(true);
+    }, err => {
+      setMaintenanceLoaded(true);
+      setNotice("Maintenance: " + err.message);
+    });
+
+    const unsubLeadership = onSnapshot(collection(db,"leadership"), snap => {
+      setLeadership(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, err => setNotice("Leadership: " + err.message));
+    const unsubAdmins = onSnapshot(collection(db,"admins"), snap => {
+      setAdminMembers(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, () => setAdminMembers([]));
+    return () => {
+      unsubAuth();
+      unsubGames();
+      unsubGiveaways();
+      unsubNews();
+      unsubSettings();
+      unsubMaintenance();
+      unsubLeadership();
+      unsubAdmins();
+    };
+  }, []);
+  
+
+  const isOwner = !!user && user.uid === OWNER_UID;
+  const isCoFounder = !isOwner && isAdmin && adminRecord?.role === "coFounder";
+  // Owner and Co-Founder receive full website access. Only Owner controls Co-Founder status.
+  const can = key => isOwner || isCoFounder || (
+    isAdmin && adminRecord?.enabled === true &&
+    Array.isArray(adminRecord?.permissions) && adminRecord.permissions.includes(key)
+  );
+  const canManageStaff = isOwner || isCoFounder;
+
+  useEffect(() => {
+    if (!firebaseReady || !(can("viewApplications") || can("manageApplications"))) { setApplications([]); return; }
+    return onSnapshot(query(collection(db,"applications"),orderBy("createdAt","desc")), snap => {
+      setApplications(snap.docs.map(d => ({id:d.id,...d.data()})));
+    }, err => setNotice("Applications: " + err.message));
+  }, [isAdmin, adminRecord, user]);
+
+  const activeGames = useMemo(() => games.filter(g => g.application === true), [games]);
+  const visibleGames = useMemo(() => games.filter(g => filter === "All" || g.type === filter), [games,filter]);
+
+  function go(id) { setSection(id); setMobileMenu(false); window.scrollTo({top:0,behavior:"smooth"}); }
+  function notify(message) { setNotice(message); window.setTimeout(() => setNotice(""), 5200); }
+async function submitContact(e) {
+  e.preventDefault();
+
+  if (!contactMessage.name.trim() ||
+      !contactMessage.email.trim() ||
+      !contactMessage.message.trim()) {
+    return notify("Please complete all required fields.");
+  }
+
+  const service = import.meta.env.VITE_EMAILJS_SERVICE_ID;
+  const template = import.meta.env.VITE_EMAILJS_CONTACT_TEMPLATE_ID;
+  const publicKey = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
+
+  if (!service || !template || !publicKey) {
+    return notify("Contact EmailJS is not configured yet.");
+  }
+
+  setBusy(true);
+
+  try {
+    await sendEmailJs(service, template, {
+      to_email: BUSINESS_EMAIL,
+      from_name: contactMessage.name,
+      from_email: contactMessage.email,
+      reply_to: contactMessage.email,
+      subject: contactMessage.subject || "Website Contact Message",
+      message: contactMessage.message
+    }, publicKey);
+
+    notify("Message sent successfully!");
+    setContactMessage({
+      name: "",
+      email: "",
+      subject: "",
+      message: ""
+    });
+
+  } catch (error) {
+    console.error(error);
+    notify("Message could not be sent. Please try again.");
+  } finally {
+    setBusy(false);
+  }
+}
+  async function submitApplication(e) {
+    e.preventDefault();
+    if (!firebaseReady) return notify("Firebase is not connected yet. Add your Firebase web config first.");
+    if (!application.name.trim() || !application.email.trim() || !application.game) return notify("Please complete your name, email and game.");
+    setBusy(true);
+    try {
+      await addDoc(collection(db,"applications"), {...application, status:"New", createdAt:serverTimestamp()});
+      const service = import.meta.env.VITE_EMAILJS_SERVICE_ID;
+      const template = import.meta.env.VITE_EMAILJS_APPLICATION_TEMPLATE_ID;
+      const publicKey = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
+      if (service && template && publicKey) {
+        try {
+          await sendEmailJs(service, template, {
+            to_email: settings.applicationEmail || BUSINESS_EMAIL,
+            applicant_name: application.name,
+            applicant_email: application.email,
+            game_name: application.game,
+            discord_name: application.discord,
+            message: application.message
+          }, publicKey);
+          notify("Application submitted. Email notification sent.");
+        } catch (err) { console.error(err); notify("Application saved. Email notification needs EmailJS setup."); }
+      } else notify("Application submitted successfully. You will receive interview details on this page.");
+      setApplication({name:"",email:"",game:"Grand Bangla RP",discord:"",message:""});
+      go("thanks");
+    } catch (err) { notify("Could not submit: " + err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function submitGiveaway(e) {
+    e.preventDefault();
+    if (!firebaseReady) return notify("Connect Firebase to enter giveaways.");
+    if (!activeGiveaway) return;
+    setBusy(true);
+    try {
+      await addDoc(collection(db,"giveawayEntries"),{giveawayId:activeGiveaway,...entry,createdAt:serverTimestamp()});
+      notify("Your giveaway entry has been submitted.");
+      setEntry({name:"",email:"",discord:""});
+    } catch(err) { notify("Could not enter: "+err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doLogin(e) {
+    e.preventDefault();
+    if (!firebaseReady) return notify("Firebase configuration is missing.");
+    setBusy(true);
+    try { await signInWithEmailAndPassword(auth,login.email,login.password); setLogin({email:"",password:""}); notify("Login successful."); }
+    catch(err) { notify("Login failed: "+err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function addGame(e) {
+    e.preventDefault();
+    if (!can("manageGames")) return notify("You do not have permission to manage games.");
+    try { await addDoc(collection(db,"games"),{...newGame,createdAt:serverTimestamp()}); setNewGame({name:"",genre:"",type:"Online",icon:"🎮",url:"",description:"",application:false}); notify("Game added."); }
+    catch(err) { notify("Could not add game: "+err.message); }
+  }
+  async function addPost(kind,e) {
+    e.preventDefault();
+    if (kind === "giveaway" && !can("manageGiveaways")) return notify("You do not have permission.");
+    if (kind !== "giveaway" && !(can("manageAnnouncements") || can("manageUpdates"))) return notify("You do not have permission.");
+    const col = kind === "giveaway" ? "giveaways" : "announcements";
+    const data = kind === "giveaway"
+      ? {title:newPost.title,description:newPost.description,prize:newPost.prize,status:"Open",active:true,createdAt:serverTimestamp()}
+      : {title:newPost.title,body:newPost.description,date:new Date().toLocaleDateString(),createdAt:serverTimestamp()};
+    try { await addDoc(collection(db,col),data); setNewPost({title:"",description:"",prize:""}); notify("Published successfully."); }
+    catch(err) { notify("Publish failed: "+err.message); }
+  }
+  async function saveSettings(e) {
+    e.preventDefault();
+    if (!canManageStaff) return notify("Only the Owner or Co-Founder can change site settings.");
+    try { await setDoc(doc(db,"site","settings"),editSettings,{merge:true}); notify("Website settings saved."); }
+    catch(err) { notify("Could not save settings: "+err.message); }
+  }
+
+  async function saveMaintenance(e) {
+    e.preventDefault();
+    if (!isOwner) return notify("Only the Owner can control Maintenance Mode.");
+    const payload = {
+      enabled: editMaintenance.enabled === true,
+      message: editMaintenance.message.trim() || defaultMaintenance.message,
+      expectedTime: editMaintenance.expectedTime.trim() || defaultMaintenance.expectedTime,
+      updatedAt: serverTimestamp()
+    };
+    try {
+      await setDoc(doc(db,"site","maintenance"), payload, {merge:true});
+      notify("Maintenance settings saved.");
+    } catch (err) {
+      notify("Could not save maintenance settings: " + err.message);
+    }
+  }
+  async function changeApplicationStatus(item,status) {
+    if (!can("manageApplications")) return notify("You do not have permission to manage applications.");
+    try { await updateDoc(doc(db,"applications",item.id),{status}); notify("Application status updated."); }
+    catch(err) { notify(err.message); }
+  }
+  async function removeItem(col,id) {
+    const allowed = col === "games" ? can("manageGames")
+      : col === "giveaways" ? can("manageGiveaways")
+      : col === "announcements" ? (can("manageAnnouncements") || can("manageUpdates"))
+      : col === "updates" ? can("manageUpdates")
+      : col === "leadership" ? can("manageLeadership")
+      : col === "admins" ? (isOwner || (isCoFounder && adminMembers.some(m => m.id === id && ["higherAdmin", "admin", "staff"].includes(m.role))))
+      : false;
+    if (!allowed) return notify("You do not have permission to delete this item.");
+    if (!window.confirm("Delete this item?")) return;
+    try { await deleteDoc(doc(db,col,id)); notify("Deleted."); } catch(err) { notify(err.message); }
+  }
+  async function doLogout() { await signOut(auth); go("home"); notify("Logged out."); }
+
+  const navItems = [["home","Home"],["about","About"],["games","Games"],["live","Live"],["apply","Apply"],["giveaways","Giveaways"],["fun","Fun Zone"],["updates","Updates"],["contact","Contact"]];
+  const socials = [
+    {label:"YouTube",href:YOUTUBE_URL,Icon:Youtube},
+    {label:"Discord",href:DISCORD_URL,Icon:MessageCircle},
+    {label:"Email",href:`mailto:${BUSINESS_EMAIL}`,Icon:Mail}
+  ];
+
+  if (firebaseReady && !maintenanceLoaded && !isOwner) {
+    return (
+      <div className="maintenance-screen">
+        <div className="maintenance-card">
+          <div className="maintenance-icon">⏳</div>
+          <span>ANTOR RIFT GAMING UNIVERSE</span>
+          <h1>LOADING THE WEBSITE</h1>
+          <p>Please wait while we check the website status.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (maintenance.enabled && !isOwner) {
+    return (
+      <div className="maintenance-screen">
+        <div className="maintenance-card">
+          <div className="maintenance-icon">🛠️</div>
+          <span>ANTOR RIFT GAMING UNIVERSE</span>
+          <h1>WE'RE UNDER MAINTENANCE</h1>
+          <p>{maintenance.message}</p>
+          <small>{maintenance.expectedTime}</small>
+        </div>
+      </div>
+    );
+  }
+
+  return <div className="app-shell">
+    <div className="topline"><span><Zap size={13}/> THE OFFICIAL ANTOR RIFT GAMING HUB</span><span>PLAY • FIGHT • DOMINATE</span></div>
+    <header className="header">
+      <button className="brand" onClick={()=>go("home")}><img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT logo"/><span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span></button>
+      <nav className={mobileMenu?"nav open":"nav"}>{navItems.map(([id,label])=><button key={id} className={section===id?"active":""} onClick={()=>go(id)}>{label}</button>)}</nav>
+      <div className="header-actions"><button className="admin-shortcut" onClick={()=>go("admin")}><ShieldCheck size={16}/> Admin</button><button className="menu-toggle" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Toggle menu">{mobileMenu?<X/>:<Menu/>}</button></div>
+    </header>
+
+    {notice && <div className="toast"><CheckCircle2 size={17}/>{notice}<button onClick={()=>setNotice("")}><X size={15}/></button></div>}
+
+    <main>
+      {section==="home" && <>
+        <section className="hero">
+          <div className="hero-copy"><div className="eyebrow"><span className="pulse"></span> WELCOME TO MY WORLD</div><h1>ENTER THE<br/><span>RIFT.</span></h1><p className="hero-lead">Gaming, community, competition and entertainment. Everything from the ANTOR RIFT universe, all in one place.</p>
+            <div className="hero-buttons"><button className="btn primary" onClick={()=>go("games")}>Explore Games <ArrowUpRight size={17}/></button><button className="btn ghost" onClick={()=>go("live")}>Watch Live <Youtube size={17}/></button></div>
+            <div className="hero-socials">{socials.map(({label,href,Icon})=><a key={label} href={href} target="_blank" rel="noreferrer"><Icon size={17}/>{label}</a>)}</div>
+          </div>
+          <div className="hero-visual"><div className="orbit orbit-one"></div><div className="orbit orbit-two"></div><div className="portrait-frame"><img src="/images/antor-profile.jpg" alt="Antor Rift profile"/></div><div className="floating-tag tag-top"><Activity size={15}/> GAMER • CREATOR</div><div className="floating-tag tag-bottom"><span className="live-dot"></span> COMMUNITY ONLINE</div><div className="hero-mark">AR</div></div>
+          <div className="hero-bottom"><span>01 / 09</span><span>SCROLL TO EXPLORE <ChevronDown size={15}/></span><span>EST. ANTOR RIFT</span></div>
+        </section>
+        <section className="section-wrap"><div className="section-heading"><div><span className="eyebrow">WHAT YOU CAN DO HERE</span><h2>ONE HUB. <span>ALL ACCESS.</span></h2></div><p>Jump into games, catch a livestream, join the community or take a break in the Fun Zone.</p></div>
+          <div className="feature-grid">
+            <Feature icon={<Gamepad2/>} number="01" title="Gaming Library" body="Explore the games I play and open their official pages." onClick={()=>go("games")}/>
+            <Feature icon={<Users/>} number="02" title="Join the Community" body="Apply for selected online games and community roles." onClick={()=>go("apply")}/>
+            <Feature icon={<Trophy/>} number="03" title="Giveaways" body="Check active community events and prize announcements." onClick={()=>go("giveaways")}/>
+            <Feature icon={<CircleHelp/>} number="04" title="Fun Zone" body="Try a quick gaming quiz and challenge your knowledge." onClick={()=>go("fun")}/>
+          </div>
+        </section>
+        <section className="section-wrap compact"><div className="section-heading"><div><span className="eyebrow">CURRENT COLLECTION</span><h2>GAMES I <span>PLAY.</span></h2></div><button className="text-link" onClick={()=>go("games")}>View all games <ArrowUpRight size={16}/></button></div><div className="game-grid">{games.filter(g=>g.featured).slice(0,4).map((g,i)=><GameCard key={g.id||g.name} game={g} index={i}/>)}</div></section>
+        {<section className="section-wrap leadership-wrap"><div className="section-heading"><div><span className="eyebrow">THE PEOPLE BEHIND THE RIFT</span><h2>OUR <span>LEADERSHIP.</span></h2></div><p>Meet the team guiding the ANTOR RIFT community.</p></div><div className="leadership-grid">{leadership.filter(m=>m.active !== false).length ? leadership.filter(m=>m.active !== false).map(m=><article className="leader-card" key={m.id}><img src={m.photoUrl || "/images/antor-profile.jpg"} alt={m.name}/><div className="leader-info"><span className="leader-position">{m.position}</span><h3>{m.name}</h3><p>{m.description}</p><div className="leader-stars">{"★".repeat(Math.max(0,Math.min(5,Number(m.rating)||0)))}</div>{m.socialUrl && <a href={m.socialUrl} target="_blank" rel="noreferrer">Social Profile <ArrowUpRight size={14}/></a>}</div></article>) : <div className="empty-state">Leadership profiles will appear here soon.</div>}</div></section>}
+        <section className="cta-band"><div><span className="eyebrow">YOUR NEXT ADVENTURE STARTS HERE</span><h2>READY TO JOIN<br/><span>THE RIFT?</span></h2></div><button className="btn primary" onClick={()=>go("apply")}>Apply to Join <ArrowUpRight size={17}/></button></section>
+      </>}
+
+      {section==="about" && <PageIntro eyebrow="THE PERSON BEHIND THE CHANNEL" title={<>ABOUT <span>ANTOR RIFT.</span></>}><div className="about-layout"><img className="about-photo" src="/images/antor-about.webp" alt="Antor Rift"/><div><p className="big-copy">I’m Antor Rift. Welcome to my gaming universe.</p><p>This website brings my gaming content, community links, live streams, giveaways and applications together in one place. Explore the games, join the community and stay updated.</p><div className="about-stats"><div><b>ALL</b><small>GAMING</small></div><div><b>ONE</b><small>COMMUNITY</small></div><div><b>AR</b><small>UNIVERSE</small></div></div><button className="btn primary" onClick={()=>go("contact")}>Get in touch <ArrowUpRight size={16}/></button></div></div></PageIntro>}
+
+      {section==="games" && <PageIntro eyebrow="THE GAME LIBRARY" title={<>GAMES IN MY <span>WORLD.</span></>}><div className="filter-row">{["All","Online","Roleplay","PC"].map(f=><button key={f} className={filter===f?"filter active":"filter"} onClick={()=>setFilter(f)}>{f}</button>)}</div><div className="game-grid full">{visibleGames.map((g,i)=><GameCard key={g.id||g.name} game={g} index={i}/>)}</div><div className="note-strip"><Sparkles size={18}/> New games can be added from the Admin Dashboard. Some game links are official store or community pages.</div></PageIntro>}
+
+      {section==="live" && <PageIntro eyebrow="LIVE STREAM CENTRAL" title={<>CATCH THE <span>LIVE ACTION.</span></>}><p className="page-lead">All official streaming destinations in one place. A stream will appear here when the channel is live.</p><div className="live-grid"><LiveCard title="YouTube Live" desc="Watch gaming streams and videos on the official channel." href={settings.liveYoutube||YOUTUBE_URL} icon={<Youtube/>}/><LiveCard title="Facebook Live" desc="Facebook streaming link. Add your page URL in Admin Settings." href={settings.liveFacebook} icon={<Globe2/>}/><LiveCard title="Twitch" desc="Twitch streaming link. Add your channel URL in Admin Settings." href={settings.liveTwitch} icon={<Activity/>}/></div><div className="note-strip"><span className="live-dot"></span> This page does not detect live status automatically yet. It opens your streaming channel.</div></PageIntro>}
+
+      {section==="apply" && <PageIntro eyebrow="BECOME PART OF THE COMMUNITY" title={<>YOUR JOURNEY. <span>YOUR APPLICATION.</span></>}><p className="page-lead">Choose an available online game and send your application. Selected applicants will receive interview details through Discord.</p><div className="apply-layout"><form className="panel-form" onSubmit={submitApplication}><h3><ListChecks/> Application Form</h3><label>Your name<input required value={application.name} onChange={e=>setApplication({...application,name:e.target.value})} placeholder="Enter your name"/></label><label>Email address<input required type="email" value={application.email} onChange={e=>setApplication({...application,email:e.target.value})} placeholder="you@example.com"/></label><label>Discord username<input value={application.discord} onChange={e=>setApplication({...application,discord:e.target.value})} placeholder="Your Discord username"/></label><label>Select game<select value={application.game} onChange={e=>setApplication({...application,game:e.target.value})}>{activeGames.map(g=><option key={g.id||g.name} value={g.name}>{g.name}</option>)}</select></label><label>Why do you want to join?<textarea rows="4" value={application.message} onChange={e=>setApplication({...application,message:e.target.value})} placeholder="Tell us a little about yourself..."/></label><button className="btn primary wide" disabled={busy||activeGames.length===0}>{busy?"Submitting...":"Submit Application"} <Send size={16}/></button><small className="form-foot">Your application details are stored securely in the connected Firebase project.</small></form><aside className="apply-aside"><div className="aside-icon"><ShieldCheck size={26}/></div><h3>What happens next?</h3><ol><li><b>01</b><span>Submit your application with accurate details.</span></li><li><b>02</b><span>The admin team reviews your application.</span></li><li><b>03</b><span>Use the Discord interview link below for the next step.</span></li></ol><a className="btn discord-btn" href={settings.interviewUrl||DISCORD_URL} target="_blank" rel="noreferrer">Open Discord Interview <ExternalLink size={16}/></a><p className="tiny-note">Only games marked “Application Open” by the admin appear in the game selector.</p></aside></div></PageIntro>}
+
+      {section==="thanks" && <PageIntro eyebrow="APPLICATION RECEIVED" title={<>THANKS FOR <span>APPLYING.</span></>}><div className="thanks-card"><CheckCircle2 size={44}/><h3>Your application has been submitted.</h3><p>Keep an eye on your email and Discord. You can use the interview link below to join the ANTOR RIFT community.</p><a className="btn primary" href={settings.interviewUrl||DISCORD_URL} target="_blank" rel="noreferrer">Discord Interview Link <ExternalLink size={16}/></a><button className="text-link" onClick={()=>go("home")}>Back to Home</button></div></PageIntro>}
+
+      {section==="giveaways" && <PageIntro eyebrow="COMMUNITY EVENTS & REWARDS" title={<>THE GIVEAWAY <span>ZONE.</span></>}><div className="giveaway-grid">{giveaways.filter(g=>g.active!==false).map(g=><article className="giveaway-card" key={g.id||g.title}><div className="giveaway-icon"><Gift size={28}/></div><span className="status-pill">{g.status||"Open"}</span><h3>{g.title}</h3><p>{g.description}</p><div className="prize-line"><Trophy size={16}/> {g.prize||"Community reward"}</div><button className="btn primary" onClick={()=>{setActiveGiveaway(g.id||g.title);go("giveaway-entry")}}>Enter Giveaway <ArrowUpRight size={16}/></button></article>)}</div>{giveaways.length===0&&<Empty text="No giveaways have been announced yet."/>}<p className="tiny-note">Giveaway eligibility, closing dates and winner announcements will be published with each event. Never share passwords or payment details to enter.</p></PageIntro>}
+
+      {section==="giveaway-entry" && <PageIntro eyebrow="COMMUNITY GIVEAWAY" title={<>ENTER THE <span>DRAW.</span></>}><form className="panel-form narrow" onSubmit={submitGiveaway}><h3><Gift/> Giveaway Entry</h3><label>Your name<input required value={entry.name} onChange={e=>setEntry({...entry,name:e.target.value})}/></label><label>Email<input required type="email" value={entry.email} onChange={e=>setEntry({...entry,email:e.target.value})}/></label><label>Discord username<input required value={entry.discord} onChange={e=>setEntry({...entry,discord:e.target.value})}/></label><button className="btn primary wide" disabled={busy}>{busy?"Submitting...":"Submit Entry"} <ArrowUpRight size={16}/></button></form></PageIntro>}
+
+      {section==="fun" && <PageIntro eyebrow="TAKE A BREAK" title={<>WELCOME TO THE <span>FUN ZONE.</span></>}><div className="quiz-card"><div className="quiz-top"><span><Sparkles size={16}/> ANTOR RIFT GAMING QUIZ</span><span>{quizDone?`SCORE ${quizScore}/${quiz.length}`:`QUESTION ${quizIndex+1} / ${quiz.length}`}</span></div>{quizDone?<div className="quiz-result"><Trophy size={44}/><h3>Quiz completed!</h3><p>You scored {quizScore} out of {quiz.length}.</p><button className="btn primary" onClick={()=>{setQuizIndex(0);setQuizScore(0);setQuizDone(false)}}>Play Again <Zap size={16}/></button></div>:<><h3>{quiz[quizIndex].q}</h3><div className="quiz-options">{quiz[quizIndex].a.map((a,i)=><button key={a} onClick={()=>{if(i===quiz[quizIndex].correct)setQuizScore(s=>s+1);if(quizIndex===quiz.length-1)setQuizDone(true);else setQuizIndex(n=>n+1)}}>{String.fromCharCode(65+i)} <span>{a}</span><ChevronRight size={17}/></button>)}</div></>}</div><div className="fun-cards"><div><Star/><h3>Community Challenges</h3><p>Watch announcements for upcoming gaming challenges.</p></div><div><Users/><h3>Join the Discord</h3><p>Chat with the community and keep up with events.</p><a href={DISCORD_URL} target="_blank" rel="noreferrer">Open Discord <ArrowUpRight size={14}/></a></div></div></PageIntro>}
+
+      {section==="updates" && <PageIntro eyebrow="LATEST FROM THE UNIVERSE" title={<>NEWS & <span>ANNOUNCEMENTS.</span></>}><div className="updates-list">{news.map((n,i)=><article className="update-card" key={n.id||n.title}><div className="update-number">{String(i+1).padStart(2,"0")}</div><div><small>{n.date||"ANTOR RIFT UPDATE"}</small><h3>{n.title}</h3><p>{n.body}</p></div><Bell/></article>)}</div></PageIntro>}
+
+      
+{section==="contact" && <PageIntro
+  eyebrow="LET'S CONNECT"
+  title={<>CONTACT <span>ANTOR RIFT.</span></>}
+>
+  <div className="contact-grid">
+    <a href={`mailto:${BUSINESS_EMAIL}`}>
+      <Mail/>
+      <small>BUSINESS EMAIL</small>
+      <b>{BUSINESS_EMAIL}</b>
+      <ArrowUpRight/>
+    </a>
+
+    <a href={DISCORD_URL} target="_blank" rel="noreferrer">
+      <MessageCircle/>
+      <small>COMMUNITY</small>
+      <b>Join the Discord</b>
+      <ArrowUpRight/>
+    </a>
+
+    <a href={YOUTUBE_URL} target="_blank" rel="noreferrer">
+      <Youtube/>
+      <small>YOUTUBE</small>
+      <b>@antorrift</b>
+      <ArrowUpRight/>
+    </a>
+  </div>
+
+  <div className="apply-layout">
+    <form className="panel-form" onSubmit={submitContact}>
+      <h3><MessageCircle/> Send Me a Message</h3>
+
+      <label>Your Name
+        <input
+          required
+          value={contactMessage.name}
+          onChange={e=>setContactMessage({...contactMessage,name:e.target.value})}
+          placeholder="Enter your name"
+        />
+      </label>
+
+      <label>Your Email
+        <input
+          required
+          type="email"
+          value={contactMessage.email}
+          onChange={e=>setContactMessage({...contactMessage,email:e.target.value})}
+          placeholder="you@example.com"
+        />
+      </label>
+
+      <label>Subject
+        <input
+          value={contactMessage.subject}
+          onChange={e=>setContactMessage({...contactMessage,subject:e.target.value})}
+          placeholder="Message subject"
+        />
+      </label>
+
+      <label>Your Message
+        <textarea
+          required
+          rows="6"
+          value={contactMessage.message}
+          onChange={e=>setContactMessage({...contactMessage,message:e.target.value})}
+          placeholder="Write your message here..."
+        />
+      </label>
+
+      <button className="btn primary wide" disabled={busy}>
+        {busy ? "Sending..." : "Send Message"}
+        <Send size={16}/>
+      </button>
+
+      <small className="form-foot">
+        Your message will be delivered to the ANTOR RIFT email address.
+      </small>
+    </form>
+
+    <aside className="apply-aside">
+      <div className="aside-icon"><Mail size={26}/></div>
+      <h3>Let's Talk!</h3>
+      <p>Have a question, suggestion or collaboration idea? Send me a message.</p>
+      <p><b>Email:</b> {BUSINESS_EMAIL}</p>
+      <p>I'll reply to your email when I receive your message.</p>
+    </aside>
+  </div>
+</PageIntro>}
+
+      {section==="admin" && <PageIntro eyebrow="CONTROL CENTER" title={<>ADMIN <span>DASHBOARD.</span></>}>
+        {!user ? <form className="panel-form narrow login-form" onSubmit={doLogin}><div className="aside-icon"><ShieldCheck size={27}/></div><h3>Secure Admin Login</h3><p>Sign in using the Gmail account authorized by the Owner.</p><label>Email<input required type="email" value={login.email} onChange={e=>setLogin({...login,email:e.target.value})}/></label><label>Password<input required type="password" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/></label><button className="btn primary wide" disabled={busy}>{busy?"Signing in...":"Sign In"} <LogIn size={16}/></button></form>
+        : !isAdmin ? <div className="denied-card"><ShieldCheck size={38}/><h3>Access not enabled</h3><p>This Gmail account is signed in, but the Owner has not granted dashboard access to this account.</p><button className="btn ghost" onClick={doLogout}>Sign out <LogIn size={16}/></button></div>
+        : <div className="admin-layout"><aside className="admin-side"><div className="admin-user"><div className="admin-avatar">{(adminRecord?.name || user.displayName || user.email || "AR").slice(0,2).toUpperCase()}</div><div><b>{isOwner ? "Sajal Hossen Antor" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "OWNER • FULL ACCESS" : (adminRecord?.position || adminRecord?.role || "STAFF").toString().toUpperCase()}</small></div></div>
+          <div className="admin-userline"><b>{isOwner ? "OWNER CONTROL" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "ALL PERMISSIONS" : "AUTHORIZED STAFF SESSION"}</small></div>
+          {[["overview","Overview",LayoutDashboard,true],["applications","Applications",ListChecks,can("viewApplications")],["games","Games",Gamepad2,can("manageGames")],["giveaways","Giveaways",Gift,can("manageGiveaways")],["announcements","Announcements",Megaphone,can("manageAnnouncements") || can("manageUpdates")],["leadership","Leadership",Users,can("manageLeadership")],["staff","Staff Access",ShieldCheck,canManageStaff],["settings","Site Settings",Settings,canManageStaff],["maintenance","Maintenance Mode",Settings,isOwner]].filter(x=>x[3]).map(([id,label,Icon])=><button key={id} className={adminTab===id?"selected":""} onClick={()=>setAdminTab(id)}><Icon size={17}/>{label}</button>)}<button onClick={doLogout}><LogIn size={17}/>Log Out</button></aside>
+          <div className="admin-content">
+            {adminTab==="overview" && <><div className="admin-welcome"><div><small>WELCOME BACK</small><h3>{isOwner?"Owner Dashboard":(adminRecord?.name || user.displayName || user.email)}</h3><p className="staff-role-label">{isOwner?"OWNER — FULL CONTROL":(adminRecord?.position || "STAFF ACCESS")}</p></div><span className="status-pill">SECURE SESSION</span></div><div className="metric-grid"><Metric icon={<Users/>} label="Applications" value={can("viewApplications")?applications.length:"—"}/><Metric icon={<Gamepad2/>} label="Games" value={games.length}/><Metric icon={<Gift/>} label="Giveaways" value={giveaways.length}/><Metric icon={<Bell/>} label="Updates" value={news.length}/></div><div className="admin-hint"><Sparkles/><div><b>{isOwner?"You have complete Owner access.":"Your assigned access is active."}</b><p>{isOwner?"Manage leadership, assign staff permissions and control every website section.":"Only the sections assigned to this account are available in the dashboard."}</p></div></div></>}
+            {adminTab==="applications" && (can("viewApplications") || can("manageApplications")) && <><AdminTitle title="Community Applications" desc="Review submissions and update their status."/>{applications.length===0?<Empty text="No applications received yet."/>:<div className="application-list">{applications.map(a=><article className="application-row" key={a.id}><div><span className="status-pill">{a.status||"New"}</span><h4>{a.name} <small>• {a.game}</small></h4><p>{a.email} {a.discord&&" • "+a.discord}</p><p>{a.message||"No message provided."}</p><a className="mail-reply" href={`mailto:${encodeURIComponent(a.email||"")}?subject=${encodeURIComponent("ANTOR RIFT Application Update")}`}><Mail size={14}/> Reply by Email</a></div>{can("manageApplications")&&<select value={a.status||"New"} onChange={e=>changeApplicationStatus(a,e.target.value)}><option>New</option><option>Reviewing</option><option>Interview</option><option>Accepted</option><option>Rejected</option></select>}</article>)}</div>}</>}
+            {adminTab==="games" && can("manageGames") && <><AdminTitle title="Manage Games" desc="Add games and control application availability."/><form className="admin-form-grid" onSubmit={addGame}><input required placeholder="Game name" value={newGame.name} onChange={e=>setNewGame({...newGame,name:e.target.value})}/><input placeholder="Genre" value={newGame.genre} onChange={e=>setNewGame({...newGame,genre:e.target.value})}/><input placeholder="Icon emoji" value={newGame.icon} onChange={e=>setNewGame({...newGame,icon:e.target.value})}/><input placeholder="Game / community URL" value={newGame.url} onChange={e=>setNewGame({...newGame,url:e.target.value})}/><select value={newGame.type} onChange={e=>setNewGame({...newGame,type:e.target.value})}><option>Online</option><option>Roleplay</option><option>PC</option></select><label className="check-label"><input type="checkbox" checked={newGame.application} onChange={e=>setNewGame({...newGame,application:e.target.checked})}/> Application Open</label><input className="span-two" placeholder="Short description" value={newGame.description} onChange={e=>setNewGame({...newGame,description:e.target.value})}/><button className="btn primary"><Plus size={16}/> Add Game</button></form><div className="manage-list">{games.map(g=><div key={g.id||g.name}><span>{g.icon} {g.name}</span>{g.id&&<button className="icon-btn danger" onClick={()=>removeItem("games",g.id)}><Trash2 size={16}/></button>}</div>)}</div></>}
+            {adminTab==="giveaways" && can("manageGiveaways") && <><AdminTitle title="Publish Giveaway" desc="Create community giveaway posts."/><form className="admin-form-grid" onSubmit={e=>addPost("giveaway",e)}><input required placeholder="Giveaway title" value={newPost.title} onChange={e=>setNewPost({...newPost,title:e.target.value})}/><input placeholder="Prize" value={newPost.prize} onChange={e=>setNewPost({...newPost,prize:e.target.value})}/><textarea className="span-two" placeholder="Description and rules" value={newPost.description} onChange={e=>setNewPost({...newPost,description:e.target.value})}/><button className="btn primary"><Plus size={16}/> Publish Giveaway</button></form><div className="manage-list">{giveaways.map(g=><div key={g.id||g.title}><span><Gift size={16}/> {g.title}</span>{g.id&&<button className="icon-btn danger" onClick={()=>removeItem("giveaways",g.id)}><Trash2 size={16}/></button>}</div>)}</div></>}
+            {adminTab==="announcements" && (can("manageAnnouncements") || can("manageUpdates")) && <><AdminTitle title="Announcement Control" desc="Publish and manage website announcements."/><form className="admin-form-grid" onSubmit={e=>addPost("news",e)}><input required className="span-two" placeholder="Announcement title" value={newPost.title} onChange={e=>setNewPost({...newPost,title:e.target.value})}/><textarea className="span-two" placeholder="Write your announcement..." value={newPost.description} onChange={e=>setNewPost({...newPost,description:e.target.value})}/><button className="btn primary"><Plus size={16}/> Publish Announcement</button></form><div className="manage-list">{news.map(n=><div key={n.id||n.title}><span><Bell size={16}/> {n.title}</span>{n.id&&<button className="icon-btn danger" onClick={()=>removeItem("announcements",n.id)}><Trash2 size={16}/></button>}</div>)}</div></>}
+            {adminTab==="leadership" && can("manageLeadership") && <><AdminTitle title="Leadership Profiles" desc="Only the four leadership positions are available. No staff names are pre-filled."/><form className="admin-form-grid" onSubmit={async e=>{e.preventDefault();try{await addDoc(collection(db,"leadership"),{...memberForm,rating:Number(memberForm.rating),createdAt:serverTimestamp()});setMemberForm({name:"",position:"Co-Founder",description:"",rating:5,photoUrl:"",socialUrl:"",active:true});notify("Leadership profile added.");}catch(err){notify("Could not save profile: "+err.message);}}}><input required placeholder="Member name" value={memberForm.name} onChange={e=>setMemberForm({...memberForm,name:e.target.value})}/><select value={memberForm.position} onChange={e=>setMemberForm({...memberForm,position:e.target.value})}>{LEADERSHIP_POSITIONS.map(p=><option key={p}>{p}</option>)}</select><input className="span-two" placeholder="Profile picture URL (optional)" value={memberForm.photoUrl} onChange={e=>setMemberForm({...memberForm,photoUrl:e.target.value})}/><textarea className="span-two" placeholder="Short description" value={memberForm.description} onChange={e=>setMemberForm({...memberForm,description:e.target.value})}/><input type="number" min="0" max="5" value={memberForm.rating} onChange={e=>setMemberForm({...memberForm,rating:e.target.value})} placeholder="Star rating"/><input placeholder="Social link (optional)" value={memberForm.socialUrl} onChange={e=>setMemberForm({...memberForm,socialUrl:e.target.value})}/><label className="check-label"><input type="checkbox" checked={memberForm.active} onChange={e=>setMemberForm({...memberForm,active:e.target.checked})}/> Active profile</label><button className="btn primary"><Plus size={16}/> Add Member</button></form><div className="manage-list">{leadership.map(m=><div key={m.id}><span><Star size={15}/> {m.name} — {m.position}</span><button className="icon-btn" onClick={async()=>{const name=window.prompt("Member name",m.name||"");if(name===null)return;const position=window.prompt("Position: Founder, Co-Founder, Higher Admin, Admin",m.position||"Founder");if(!position||!LEADERSHIP_POSITIONS.includes(position))return notify("Invalid position.");const description=window.prompt("Short description",m.description||"");if(description===null)return;const photoUrl=window.prompt("Profile picture URL",m.photoUrl||"");if(photoUrl===null)return;const socialUrl=window.prompt("Optional social link",m.socialUrl||"");if(socialUrl===null)return;const rating=Number(window.prompt("Star rating (0–5)",String(m.rating??5)));if(!Number.isFinite(rating)||rating<0||rating>5)return notify("Rating must be between 0 and 5.");const active=window.confirm("Keep this profile active? Press Cancel to set Inactive.");try{await updateDoc(doc(db,"leadership",m.id),{name,position,description,photoUrl,socialUrl,rating,active});notify("Member profile updated.");}catch(err){notify(err.message);}}}>Edit</button><button className="icon-btn danger" onClick={()=>removeItem("leadership",m.id)}><Trash2 size={16}/></button></div>)}</div></>}
+            {adminTab==="staff" && canManageStaff && <><AdminTitle title="Staff Access Control" desc={isOwner ? "Owner control: create, promote, change or remove any admin role. Only you can appoint or remove a Co-Founder." : "Co-Founder control: assign permissions and manage Higher Admins, Admins and Staff. Co-Founder status is Owner-only."}/><form className="admin-form-grid" onSubmit={async e=>{e.preventDefault();if(!staffForm.uid.trim())return notify("Enter the Firebase Auth UID.");try{const targetUid=staffForm.uid.trim();if(targetUid===OWNER_UID)return notify("The Owner account is protected.");const existing=adminMembers.find(m=>m.id===targetUid);if(existing?.role==="coFounder" && !isOwner)return notify("Only the Owner can change the Co-Founder account.");if(staffForm.position==="Co-Founder" && !isOwner)return notify("Only the Owner can appoint a Co-Founder.");const roleMap={"Co-Founder":"coFounder","Higher Admin":"higherAdmin","Admin":"admin","Staff":"staff"};const role=roleMap[staffForm.position] || "admin";const staffData={name:staffForm.name.trim(),role,position:staffForm.position,permissions:staffForm.permissions,enabled:staffForm.enabled,updatedAt:serverTimestamp()};if(!existing)staffData.createdAt=serverTimestamp();await setDoc(doc(db,"admins",targetUid),staffData,{merge:true});setStaffForm({uid:"",name:"",position:"Admin",permissions:[],enabled:true});notify("Access saved successfully.");}catch(err){notify("Could not save access: "+err.message);}}}><input required placeholder="Firebase Auth UID" value={staffForm.uid} onChange={e=>setStaffForm({...staffForm,uid:e.target.value})}/><input placeholder="Staff display name (optional)" value={staffForm.name} onChange={e=>setStaffForm({...staffForm,name:e.target.value})}/><select value={staffForm.position} onChange={e=>setStaffForm({...staffForm,position:e.target.value})}><option>Admin</option><option>Higher Admin</option><option>Staff</option>{isOwner && <option>Co-Founder</option>}</select><div className="permission-grid span-two">{STAFF_PERMISSIONS.map(([key,label])=><label className="check-label" key={key}><input type="checkbox" checked={staffForm.permissions.includes(key)} onChange={e=>setStaffForm(f=>({...f,permissions:e.target.checked?[...f.permissions,key]:f.permissions.filter(p=>p!==key)}))}/>{label}</label>)}</div><label className="check-label"><input type="checkbox" checked={staffForm.enabled} onChange={e=>setStaffForm({...staffForm,enabled:e.target.checked})}/> Enable account</label><button className="btn primary">Save Staff Access</button></form><div className="manage-list">{adminMembers.filter(m=>m.id!==OWNER_UID && (isOwner || m.role!=="coFounder")).map(m=><div key={m.id}><span><ShieldCheck size={15}/> {m.name||m.id} — {m.position||m.role||"staff"} {m.enabled===false?"(Disabled)":"(Active)"}</span><button className="icon-btn" onClick={async()=>{const enabled=m.enabled===false;try{await updateDoc(doc(db,"admins",m.id),{enabled,updatedAt:serverTimestamp()});notify(enabled?"Account enabled.":"Account disabled.");}catch(err){notify(err.message);}}}>{m.enabled===false?"Enable":"Disable"}</button>{isOwner&&<button className="icon-btn" onClick={()=>{setStaffForm({uid:m.id,name:m.name||"",position:m.position||"Admin",permissions:Array.isArray(m.permissions)?m.permissions:[],enabled:m.enabled!==false});notify("Account loaded into the form. Edit and save to apply changes.");}}>Edit</button>}{isOwner&&<button className="icon-btn danger" onClick={()=>removeItem("admins",m.id)}><Trash2 size={16}/></button>}</div>)}</div><p className="tiny-note">Owner has final control. Co-Founder can manage only Higher Admin, Admin and Staff accounts; Co-Founder role and Owner account are protected.</p></>}
+            {adminTab==="settings" && canManageStaff && <><AdminTitle title="Website Settings" desc="Manage existing streaming and interview destinations."/><form className="admin-settings" onSubmit={saveSettings}><label>Discord Interview URL<input value={editSettings.interviewUrl} onChange={e=>setEditSettings({...editSettings,interviewUrl:e.target.value})}/></label><label>YouTube Channel / Live URL<input value={editSettings.liveYoutube} onChange={e=>setEditSettings({...editSettings,liveYoutube:e.target.value})}/></label><label>Facebook Live URL<input value={editSettings.liveFacebook} onChange={e=>setEditSettings({...editSettings,liveFacebook:e.target.value})}/></label><label>Twitch URL<input value={editSettings.liveTwitch} onChange={e=>setEditSettings({...editSettings,liveTwitch:e.target.value})}/></label><label>Application notification email<input type="email" value={editSettings.applicationEmail} onChange={e=>setEditSettings({...editSettings,applicationEmail:e.target.value})}/></label><button className="btn primary">Save Settings <CheckCircle2 size={16}/></button></form></>}
+            {adminTab==="maintenance" && isOwner && <><AdminTitle title="Owner-only Maintenance Mode" desc="When enabled, visitors will see the maintenance screen. The Owner account can still access the website and dashboard."/><form className="admin-settings" onSubmit={saveMaintenance}><label className="check-label"><input type="checkbox" checked={editMaintenance.enabled} onChange={e=>setEditMaintenance({...editMaintenance,enabled:e.target.checked})}/> Enable Maintenance Mode</label><label>Visitor message<textarea rows="4" value={editMaintenance.message} onChange={e=>setEditMaintenance({...editMaintenance,message:e.target.value})}/></label><label>Expected return message<input value={editMaintenance.expectedTime} onChange={e=>setEditMaintenance({...editMaintenance,expectedTime:e.target.value})}/></label><button className="btn primary">Save Maintenance Settings <CheckCircle2 size={16}/></button><p className="tiny-note">Only the Owner can enable, disable or edit this mode. Co-Founder and other staff accounts do not bypass the maintenance screen.</p></form></>}
+          </div></div>}
+      </PageIntro>}
+    </main>
+    <footer className="footer"><div className="footer-main"><div className="footer-brand"><img src="/images/antor-rift-logo.jpg" alt=""/><div><b>ANTOR <span>RIFT</span></b><small>PLAY • FIGHT • DOMINATE</small></div></div><p>One universe. Every game. One community.</p><div className="footer-links">{socials.map(({label,href,Icon})=><a key={label} href={href} target="_blank" rel="noreferrer"><Icon size={17}/>{label}</a>)}<button onClick={()=>go("admin")}><ShieldCheck size={17}/> Admin</button></div></div><div className="footer-bottom"><span>© {new Date().getFullYear()} ANTOR RIFT. All rights reserved.</span><span>BUILT FOR THE COMMUNITY <Sparkles size={13}/></span></div></footer>
+  </div>;
+}
+
+function Feature({icon,number,title,body,onClick}) { return <button className="feature-card" onClick={onClick}><div className="feature-top"><span>{icon}</span><small>{number}</small></div><h3>{title}</h3><p>{body}</p><ArrowUpRight className="feature-arrow" size={18}/></button>; }
+function GameCard({game,index}) { return <article className="game-card"><div className="game-card-top"><span className="game-emoji">{game.icon||"🎮"}</span><span className="game-index">GAME / {String(index+1).padStart(2,"0")}</span></div><h3>{game.name}</h3><p>{game.genre||game.description||"Gaming adventure"}</p><div className="game-card-bottom"><span className="game-type">{game.type||"PC"}</span>{game.application&&<span className="apply-open">APPLICATION OPEN</span>}</div>{game.url&&<a href={game.url} target="_blank" rel="noreferrer" className="card-link">Open game / community <ArrowUpRight size={15}/></a>}</article>; }
+function PageIntro({eyebrow,title,children}) { return <section className="page-section"><div className="page-title"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><div className="title-line"></div></div>{children}</section>; }
+function LiveCard({title,desc,href,icon}) { return <article className="live-card"><div>{icon}</div><h3>{title}</h3><p>{desc}</p>{href?<a className="btn ghost" href={href} target="_blank" rel="noreferrer">Open Channel <ArrowUpRight size={15}/></a>:<span className="coming-soon">LINK NOT ADDED YET</span>}</article>; }
+function Metric({icon,label,value}) { return <div className="metric"><span>{icon}</span><small>{label}</small><b>{value}</b></div>; }
+function AdminTitle({title,desc}) { return <div className="admin-title"><h3>{title}</h3><p>{desc}</p></div>; }
+function Empty({text}) { return <div className="empty-state"><Sparkles/><p>{text}</p></div>; }
+
+createRoot(document.getElementById("root")).render(<App />);
