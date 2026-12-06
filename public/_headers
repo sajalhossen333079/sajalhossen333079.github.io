@@ -1,0 +1,13 @@
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+  Service-Worker-Allowed: /
+
+/version.json
+  Cache-Control: no-store, max-age=0
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate

@@ -87,8 +87,15 @@ async function sendEmailJs(serviceId, templateId, templateParams, publicKey) {
   }
 }
 
+
+
 function App() {
   const [section, setSection] = useState("home");
+  // In-app PWA update state: keep the installed ANTOR RIFT app on the same identity.
+  const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
+  const [pwaUpdating, setPwaUpdating] = useState(false);
+  const updateRegistrationRef = useRef(null);
+  const updateApplyingRef = useRef(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [games, setGames] = useState(starterGames);
   const [giveaways, setGiveaways] = useState([]);
@@ -153,6 +160,122 @@ const [contactMessage, setContactMessage] = useState({
     {q:"What does RP mean in GTA roleplay?", a:["Rapid Play","Roleplay","Random Points"], correct:1},
     {q:"Which game is set around survival and creatures called Pals?", a:["Palworld","Motel Manager","eFootball"], correct:0}
   ];
+
+
+  // Detect new Netlify builds and offer an in-app update to already-installed PWAs.
+  useEffect(() => {
+    if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return undefined;
+
+    let active = true;
+    let registration = null;
+    let pollId = null;
+
+    const announceWaitingWorker = () => {
+      if (active && registration?.waiting && navigator.serviceWorker.controller) {
+        setPwaUpdateAvailable(true);
+      }
+    };
+
+    const checkLiveBuild = async () => {
+      try {
+        const response = await fetch(`/version.json?check=${Date.now()}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const liveBuild = await response.json();
+        if (active && liveBuild?.version && liveBuild.version !== __APP_BUILD_ID__) {
+          setPwaUpdateAvailable(true);
+        }
+      } catch {
+        // Ignore temporary network errors; the website remains usable.
+      }
+    };
+
+    const handleUpdateFound = () => {
+      const worker = registration?.installing;
+      if (!worker) return;
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "installed") announceWaitingWorker();
+      });
+    };
+
+    const handleControllerChange = () => {
+      if (updateApplyingRef.current) window.location.reload();
+    };
+
+    const checkAgain = () => {
+      checkLiveBuild();
+      registration?.update().catch(() => {});
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") checkAgain();
+    };
+
+    navigator.serviceWorker.addEventListener("controllerchange", handleControllerChange);
+    navigator.serviceWorker.register("/sw.js", { scope: "/" })
+      .then(reg => {
+        if (!active) return;
+        registration = reg;
+        updateRegistrationRef.current = reg;
+        announceWaitingWorker();
+        reg.addEventListener("updatefound", handleUpdateFound);
+        reg.update().catch(() => {});
+      })
+      .catch(error => console.error("ANTOR RIFT service worker registration failed:", error));
+
+    checkLiveBuild();
+    pollId = window.setInterval(checkLiveBuild, 45000);
+    window.addEventListener("focus", checkAgain);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      active = false;
+      if (pollId) window.clearInterval(pollId);
+      window.removeEventListener("focus", checkAgain);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      navigator.serviceWorker.removeEventListener("controllerchange", handleControllerChange);
+      registration?.removeEventListener("updatefound", handleUpdateFound);
+    };
+  }, []);
+
+  async function applyPwaUpdate() {
+    setPwaUpdating(true);
+    updateApplyingRef.current = true;
+    const registration = updateRegistrationRef.current;
+
+    try {
+      if (registration) {
+        await registration.update();
+        let waitingWorker = registration.waiting;
+
+        if (!waitingWorker && registration.installing) {
+          const installingWorker = registration.installing;
+          await new Promise(resolve => {
+            let finished = false;
+            const finish = () => {
+              if (finished) return;
+              finished = true;
+              resolve();
+            };
+            installingWorker.addEventListener("statechange", () => {
+              if (["installed", "activated", "redundant"].includes(installingWorker.state)) finish();
+            });
+            window.setTimeout(finish, 8000);
+          });
+          waitingWorker = registration.waiting;
+        }
+
+        if (waitingWorker) {
+          waitingWorker.postMessage({ type: "SKIP_WAITING" });
+          window.setTimeout(() => window.location.reload(), 8000);
+          return;
+        }
+      }
+    } catch (error) {
+      console.warn("ANTOR RIFT update activation fallback:", error);
+    }
+
+    // A version.json-only change still updates the app on reload.
+    window.location.reload();
+  }
 
  
 useEffect(() => {
@@ -384,7 +507,18 @@ async function submitContact(e) {
     try { await addDoc(collection(db,col),data); setNewPost({title:"",description:"",prize:""}); notify("Published successfully."); }
     catch(err) { notify("Publish failed: "+err.message); }
   }
-  async function saveSettings(e) {
+
+async function saveSettings(e) {
+  e.preventDefault();
+  if (!canManageStaff) return notify("Only the Owner or Co-Founder can change site settings.");
+
+  try {
+    await setDoc(doc(db, "site", "settings"), editSettings, { merge: true });
+    notify("Website settings saved.");
+  } catch (err) {
+    notify("Could not save settings: " + err.message);
+  }
+}
 
 async function addMusicTrack(e) {
   e.preventDefault();
@@ -398,14 +532,19 @@ async function addMusicTrack(e) {
   const audioUrl = musicForm.audioUrl.trim();
 
   if (!title || !audioUrl) {
-    return notify("Please enter song title and audio URL.");
+    return notify("Please enter song title and direct MP3/audio URL.");
   }
 
   try {
-    const parsedUrl = new URL(audioUrl);
-
-    if (parsedUrl.protocol !== "https:") {
-      return notify("Please use a secure HTTPS audio URL.");
+    const isLocalAudioPath = audioUrl.startsWith("/") && !audioUrl.startsWith("//");
+    if (!isLocalAudioPath) {
+      const parsedUrl = new URL(audioUrl);
+      if (parsedUrl.protocol !== "https:") {
+        return notify("Please use an HTTPS direct audio URL or a local /music/song.mp3 path.");
+      }
+      if (["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com"].includes(parsedUrl.hostname.toLowerCase())) {
+        return notify("YouTube links are not supported. Use a direct MP3/audio file URL.");
+      }
     }
 
     await addDoc(collection(db, "musicTracks"), {
@@ -416,9 +555,9 @@ async function addMusicTrack(e) {
     });
 
     setMusicForm({ title: "", artist: "", audioUrl: "" });
-    notify("Music track added successfully.");
+    notify("MP3/audio track added successfully.");
   } catch (err) {
-    notify("Could not add music: " + err.message);
+    notify("Please enter a valid HTTPS direct audio URL.");
   }
 }
 
@@ -433,7 +572,6 @@ async function setDefaultMusic(trackId) {
       { musicDefaultTrackId: trackId },
       { merge: true }
     );
-
     notify("Default song updated.");
   } catch (err) {
     notify("Could not set default song: " + err.message);
@@ -464,11 +602,6 @@ async function deleteMusicTrack(trackId) {
   }
 }
 
-    e.preventDefault();
-    if (!canManageStaff) return notify("Only the Owner or Co-Founder can change site settings.");
-    try { await setDoc(doc(db,"site","settings"),editSettings,{merge:true}); notify("Website settings saved."); }
-    catch(err) { notify("Could not save settings: "+err.message); }
-  }
 
   async function saveMaintenance(e) {
     e.preventDefault();
@@ -517,36 +650,74 @@ async function deleteMusicTrack(trackId) {
 
   if (firebaseReady && !maintenanceLoaded && !isOwner) {
     return (
-      <div className="maintenance-screen">
-        <div className="maintenance-card">
-          <div className="maintenance-icon loading-orbit"><span>AR</span></div>
-          <span>ANTOR RIFT GAMING UNIVERSE</span>
-          <h1>LOADING THE WEBSITE</h1>
-          <p>Please wait while we check the website status.</p>
+      <div className="ar-system-screen ar-loading-screen" role="status" aria-live="polite">
+        <div className="ar-screen-grid" aria-hidden="true" />
+        <div className="ar-screen-glow ar-glow-one" aria-hidden="true" />
+        <div className="ar-screen-glow ar-glow-two" aria-hidden="true" />
+        <div className="ar-screen-orbit ar-orbit-one" aria-hidden="true" />
+        <div className="ar-screen-orbit ar-orbit-two" aria-hidden="true" />
+        <div className="ar-screen-content">
+          <div className="ar-screen-brand">
+            <img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT" />
+            <span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span>
+          </div>
+          <div className="ar-screen-kicker"><i /> SYSTEM INITIALIZATION <i /></div>
+          <h1 className="ar-screen-heading">ENTERING THE <span>RIFT</span></h1>
+          <p className="ar-screen-description">Connecting your universe. Preparing your experience.</p>
+          <div className="ar-loader-visual"><span className="ar-loader-core">AR</span><i /><i /><i /></div>
+          <div className="ar-progress"><span /></div>
+          <div className="ar-progress-label"><span>INITIALIZING SYSTEM</span><span>PLEASE WAIT</span></div>
+          <div className="ar-screen-tagline">PLAY <b>•</b> FIGHT <b>•</b> DOMINATE</div>
         </div>
+        <div className="ar-screen-version">ANTOR RIFT UNIVERSE <span>V1.0</span></div>
       </div>
     );
   }
 
   if (maintenance.enabled && !isOwner) {
     return (
-      <div className="maintenance-screen">
-        <div className="maintenance-card">
-          <div className="maintenance-icon maintenance-orbit"><span>AR</span></div>
-          <span>ANTOR RIFT GAMING UNIVERSE</span>
-          <h1>WE'RE UNDER MAINTENANCE</h1>
-          <p>{maintenance.message}</p>
-          <small>{maintenance.expectedTime}</small>
+      <div className="ar-system-screen ar-maintenance-screen" role="status" aria-live="polite">
+        <div className="ar-screen-grid" aria-hidden="true" />
+        <div className="ar-screen-glow ar-glow-one" aria-hidden="true" />
+        <div className="ar-screen-glow ar-glow-two" aria-hidden="true" />
+        <div className="ar-screen-orbit ar-orbit-one" aria-hidden="true" />
+        <div className="ar-screen-orbit ar-orbit-two" aria-hidden="true" />
+        <div className="ar-screen-content ar-maintenance-content">
+          <div className="ar-screen-brand">
+            <img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT" />
+            <span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span>
+          </div>
+          <div className="ar-maintenance-symbol"><span>⚙</span><i /><i /><i /></div>
+          <div className="ar-screen-kicker ar-maintenance-kicker"><i /> TEMPORARILY OFFLINE <i /></div>
+          <h1 className="ar-screen-heading">THE RIFT IS <span>UPGRADING</span></h1>
+          <p className="ar-screen-description">{maintenance.message}</p>
+          <div className="ar-maintenance-status"><span /> MAINTENANCE IN PROGRESS</div>
+          {maintenance.expectedTime && <div className="ar-return-time"><small>EXPECTED RETURN</small><b>{maintenance.expectedTime}</b></div>}
+          <div className="ar-screen-tagline">THANK YOU FOR YOUR PATIENCE</div>
         </div>
+        <div className="ar-screen-version">ANTOR RIFT UNIVERSE <span>V1.0</span></div>
       </div>
     );
   }
 
   return <div className="app-shell">
-    <MusicPlayer
-  tracks={musicTracks}
-  defaultTrackId={settings.musicDefaultTrackId || ""}
-/>
+    {pwaUpdateAvailable && <aside className="pwa-update-banner" role="status" aria-live="polite">
+      <div className="pwa-update-mark"><Sparkles size={19}/></div>
+      <div className="pwa-update-copy">
+        <strong>ANTOR RIFT UPDATE AVAILABLE</strong>
+        <span>A new version is ready. Update the app without reinstalling.</span>
+      </div>
+      <button className="pwa-update-action" onClick={applyPwaUpdate} disabled={pwaUpdating}>
+        {pwaUpdating ? "UPDATING…" : "UPDATE NOW"}
+      </button>
+      <button className="pwa-update-later" onClick={() => setPwaUpdateAvailable(false)} aria-label="Dismiss update notice">×</button>
+    </aside>}
+    {section !== "admin" && (
+      <MusicPlayer
+        tracks={musicTracks}
+        defaultTrackId={settings.musicDefaultTrackId || ""}
+      />
+    )}
     <div className="topline"><span><Zap size={13}/> THE OFFICIAL ANTOR RIFT GAMING HUB</span><span>PLAY • FIGHT • DOMINATE</span></div>
     <header className="header">
       <button className="brand" onClick={()=>go("home")}><img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT logo"/><span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span></button>
@@ -695,8 +866,10 @@ async function deleteMusicTrack(trackId) {
         : !isAdmin ? <div className="denied-card"><ShieldCheck size={38}/><h3>Access not enabled</h3><p>This Gmail account is signed in, but the Owner has not granted dashboard access to this account.</p><button className="btn ghost" onClick={doLogout}>Sign out <LogIn size={16}/></button></div>
         : <div className="admin-layout"><aside className="admin-side"><div className="admin-user"><div className="admin-avatar">{(adminRecord?.name || user.displayName || user.email || "AR").slice(0,2).toUpperCase()}</div><div><b>{isOwner ? "Sajal Hossen Antor" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "OWNER • FULL ACCESS" : (adminRecord?.position || adminRecord?.role || "STAFF").toString().toUpperCase()}</small></div></div>
           <div className="admin-userline"><b>{isOwner ? "OWNER CONTROL" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "ALL PERMISSIONS" : "AUTHORIZED STAFF SESSION"}</small></div>
-          {[["overview","Overview",LayoutDashboard,true],["applications","Applications",ListChecks,can("viewApplications") || can("manageApplications")],["contacts","Contact Messages",Mail,can("viewContactMessages") || can("manageContactMessages")],["games","Games",Gamepad2,can("manageGames")],["giveaways","Giveaways",Gift,can("manageGiveaways")],["announcements","Announcements",Megaphone,can("manageAnnouncements") || can("manageUpdates")],["leadership","Leadership",Users,can("manageLeadership")],["staff","Staff Access",ShieldCheck,canManageStaff],["settings","Site Settings",Settings,canManageStaff],["maintenance","Maintenance Mode",Settings,isOwner]].filter(x=>x[3]).map(([id,label,Icon])=><button key={id} className={adminTab===id?"selected":""} onClick={()=>setAdminTab(id)}><Icon size={17}/>{label}</button>)}<button onClick={doLogout}><LogIn size={17}/>Log Out</button></aside>
-          ["music","Music Manager",Activity,canManageStaff],["settings","Site Settings",Settings,canManageStaff],
+
+{[["overview","Overview",LayoutDashboard,true],["applications","Applications",ListChecks,can("viewApplications") || can("manageApplications")],["contacts","Contact Messages",Mail,can("viewContactMessages") || can("manageContactMessages")],["games","Games",Gamepad2,can("manageGames")],["giveaways","Giveaways",Gift,can("manageGiveaways")],["announcements","Announcements",Megaphone,can("manageAnnouncements") || can("manageUpdates")],["leadership","Leadership",Users,can("manageLeadership")],["staff","Staff Access",ShieldCheck,canManageStaff],["music","Music Manager",Activity,canManageStaff],["settings","Site Settings",Settings,canManageStaff],["maintenance","Maintenance Mode",Settings,isOwner]].filter(x=>x[3]).map(([id,label,Icon])=><button key={id} className={adminTab===id?"selected":""} onClick={()=>setAdminTab(id)}><Icon size={17}/>{label}</button>)}<button onClick={doLogout}><LogIn size={17}/>Log Out</button></aside>
+
+         
           <div className="admin-content">
             {adminTab==="overview" && <><div className="admin-welcome"><div><small>WELCOME BACK</small><h3>{isOwner?"Owner Dashboard":(adminRecord?.name || user.displayName || user.email)}</h3><p className="staff-role-label">{isOwner?"OWNER — FULL CONTROL":(adminRecord?.position || "STAFF ACCESS")}</p></div><span className="status-pill">SECURE SESSION</span></div><div className="metric-grid"><Metric icon={<Users/>} label="Applications" value={can("viewApplications")?applications.length:"—"}/><Metric icon={<Gamepad2/>} label="Games" value={games.length}/><Metric icon={<Gift/>} label="Giveaways" value={giveaways.length}/><Metric icon={<Bell/>} label="Updates" value={news.length}/></div><div className="admin-hint"><Sparkles/><div><b>{isOwner?"You have complete Owner access.":"Your assigned access is active."}</b><p>{isOwner?"Manage leadership, assign staff permissions and control every website section.":"Only the sections assigned to this account are available in the dashboard."}</p></div></div></>}
             {adminTab==="applications" && (can("viewApplications") || can("manageApplications")) && <><AdminTitle title="Community Applications" desc="Review submissions and update their status."/>{applications.length===0?<Empty text="No applications received yet."/>:<div className="application-list">{applications.map(a=><article className="application-row" key={a.id}><div><span className="status-pill">{a.status||"New"}</span><h4>{a.name} <small>• {a.game}</small></h4><p>{a.email} {a.discord&&" • "+a.discord}</p><p>{a.message||"No message provided."}</p><a className="mail-reply" href={`mailto:${encodeURIComponent(a.email||"")}?subject=${encodeURIComponent("ANTOR RIFT Application Update")}`}><Mail size={14}/> Reply by Email</a></div>{can("manageApplications")&&<select value={a.status||"New"} onChange={e=>changeApplicationStatus(a,e.target.value)}><option>New</option><option>Reviewing</option><option>Interview</option><option>Accepted</option><option>Rejected</option></select>}</article>)}</div>}</>}
@@ -711,7 +884,7 @@ async function deleteMusicTrack(trackId) {
 {adminTab==="music" && canManageStaff && <>
   <AdminTitle
     title="ANTOR RIFT Music Manager"
-    desc="Add music tracks, manage your playlist and choose the default song."
+    desc="Add direct MP3/audio links, manage your playlist and choose the default song."
   />
 
   <form className="admin-form-grid" onSubmit={addMusicTrack}>
@@ -731,8 +904,8 @@ async function deleteMusicTrack(trackId) {
     <input
       required
       className="span-two"
-      type="url"
-      placeholder="MP3 Audio URL (https://...)"
+      type="text"
+      placeholder="Audio path or direct MP3 URL (/music/song.mp3 or https://...)"
       value={musicForm.audioUrl}
       onChange={e=>setMusicForm({...musicForm,audioUrl:e.target.value})}
     />
@@ -837,26 +1010,29 @@ function Empty({text}) { return <div className="empty-state"><Sparkles/><p>{text
 
 function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
   const audioRef = useRef(null);
+  const playableTracks = tracks.filter(track =>
+    typeof track.audioUrl === "string" &&
+    (/^https:\/\//i.test(track.audioUrl) || (track.audioUrl.startsWith("/") && !track.audioUrl.startsWith("//"))) &&
+    !/youtube\.com|youtu\.be/i.test(track.audioUrl)
+  );
   const [activeTrackId, setActiveTrackId] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(0.7);
   const [playerMessage, setPlayerMessage] = useState("Choose a song and press Play.");
 
-  const activeTrack = tracks.find(t => t.id === activeTrackId);
+  const activeTrack = playableTracks.find(track => track.id === activeTrackId);
 
   useEffect(() => {
-    if (!tracks.length) {
+    if (!playableTracks.length) {
       setActiveTrackId("");
       setIsPlaying(false);
+      setPlayerMessage("No MP3/audio tracks available yet.");
       return;
     }
-
-    if (defaultTrackId && tracks.some(t => t.id === defaultTrackId)) {
+    if (defaultTrackId && playableTracks.some(track => track.id === defaultTrackId)) {
       setActiveTrackId(defaultTrackId);
     } else {
-      setActiveTrackId(current =>
-        tracks.some(t => t.id === current) ? current : tracks[0].id
-      );
+      setActiveTrackId(current => playableTracks.some(track => track.id === current) ? current : playableTracks[0].id);
     }
   }, [tracks, defaultTrackId]);
 
@@ -866,26 +1042,25 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !activeTrack) return;
-
-    audio.load();
+    if (!audio) return;
+    audio.pause();
+    audio.currentTime = 0;
     setIsPlaying(false);
-    setPlayerMessage("Press Play to start listening.");
+    setPlayerMessage(activeTrack ? "Press Play to listen." : "Add an MP3/audio track in Music Manager.");
   }, [activeTrackId]);
 
   async function playMusic() {
     if (!audioRef.current || !activeTrack) {
-      setPlayerMessage("No music available yet.");
+      setPlayerMessage("No MP3/audio track available yet.");
       return;
     }
-
     try {
       await audioRef.current.play();
       setIsPlaying(true);
-      setPlayerMessage("Now playing");
-    } catch {
+      setPlayerMessage("Now playing.");
+    } catch (error) {
       setIsPlaying(false);
-      setPlayerMessage("Tap Play to allow music in your browser.");
+      setPlayerMessage("Could not play this audio link. Check that it is a direct MP3/audio URL.");
     }
   }
 
@@ -905,14 +1080,10 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
   }
 
   function changeTrack(direction) {
-    if (!tracks.length) return;
-
-    const currentIndex = tracks.findIndex(t => t.id === activeTrackId);
-    const nextIndex = currentIndex < 0
-      ? 0
-      : (currentIndex + direction + tracks.length) % tracks.length;
-
-    setActiveTrackId(tracks[nextIndex].id);
+    if (!playableTracks.length) return;
+    const currentIndex = playableTracks.findIndex(track => track.id === activeTrackId);
+    const nextIndex = currentIndex < 0 ? 0 : (currentIndex + direction + playableTracks.length) % playableTracks.length;
+    setActiveTrackId(playableTracks[nextIndex].id);
   }
 
   return (
@@ -920,13 +1091,14 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
       <audio
         ref={audioRef}
         src={activeTrack?.audioUrl || undefined}
+        preload="none"
         onEnded={() => changeTrack(1)}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
-        onError={() => setPlayerMessage("This audio URL could not be played.")}
+        onError={() => { setIsPlaying(false); setPlayerMessage("This audio link could not be played. Use a direct MP3/audio URL."); }}
       />
 
-      <div className="ar-music-visual">
+      <div className="ar-music-visual" aria-hidden="true">
         <span></span><span></span><span></span><span></span><span></span>
       </div>
 
@@ -938,12 +1110,12 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
       </div>
 
       <div className="ar-music-controls">
-        <button type="button" onClick={() => changeTrack(-1)} disabled={!tracks.length} aria-label="Previous song">⏮</button>
+        <button type="button" onClick={() => changeTrack(-1)} disabled={!playableTracks.length} aria-label="Previous song">⏮</button>
         <button type="button" onClick={isPlaying ? pauseMusic : playMusic} disabled={!activeTrack} aria-label={isPlaying ? "Pause" : "Play"}>
           {isPlaying ? "Ⅱ" : "▶"}
         </button>
         <button type="button" onClick={stopMusic} disabled={!activeTrack} aria-label="Stop">■</button>
-        <button type="button" onClick={() => changeTrack(1)} disabled={!tracks.length} aria-label="Next song">⏭</button>
+        <button type="button" onClick={() => changeTrack(1)} disabled={!playableTracks.length} aria-label="Next song">⏭</button>
       </div>
 
       <div className="ar-music-volume">
