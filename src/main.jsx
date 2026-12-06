@@ -1098,8 +1098,50 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
         onError={() => { setIsPlaying(false); setPlayerMessage("This audio link could not be played. Use a direct MP3/audio URL."); }}
       />
 
-      <div className="ar-music-visual" aria-hidden="true">
-        <span></span><span></span><span></span><span></span><span></span>
+      <div
+        className="ar-music-visual"
+        aria-hidden="true"
+        style={isPlaying ? {
+          width: 84,
+          minWidth: 84,
+          height: 84,
+          flex: "0 0 84px",
+          borderRadius: "50%",
+          overflow: "hidden",
+          padding: 0,
+          boxSizing: "border-box",
+          border: "2px solid rgba(0, 217, 255, .72)",
+          background: "radial-gradient(circle, rgba(28, 18, 52, .98), rgba(5, 8, 20, .98))",
+          boxShadow: "0 0 18px rgba(0, 217, 255, .24), 0 0 24px rgba(177, 70, 255, .2)"
+        } : undefined}
+      >
+        {isPlaying ? (
+          <img
+            className="ar-music-gif"
+            src="https://raw.githubusercontent.com/sajalhossen333079/sajalhossen333079.github.io/main/antor_rift.gif"
+            alt=""
+            width="84"
+            height="84"
+            decoding="async"
+            style={{
+              display: "block",
+              width: 84,
+              height: 84,
+              maxWidth: "none",
+              borderRadius: "50%",
+              objectFit: "contain",
+              objectPosition: "center",
+              padding: 4,
+              boxSizing: "border-box",
+              background: "transparent",
+              filter: "drop-shadow(0 0 9px rgba(0, 217, 255, .42))"
+            }}
+          />
+        ) : (
+          <>
+            <span></span><span></span><span></span><span></span><span></span>
+          </>
+        )}
       </div>
 
       <div className="ar-music-info">
