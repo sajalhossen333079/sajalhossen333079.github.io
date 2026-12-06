@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";  
 import { createRoot } from "react-dom/client";
 import {
   addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot,
@@ -119,8 +119,27 @@ function App() {
   const [adminTab, setAdminTab] = useState("overview");
   const [newGame, setNewGame] = useState({name:"",genre:"",type:"Online",icon:"🎮",url:"",description:"",application:false});
   const [newPost, setNewPost] = useState({title:"",description:"",prize:""});
+  const [musicTracks, setMusicTracks] = useState([]);
+const [musicForm, setMusicForm] = useState({
+  title: "",
+  artist: "",
+  audioUrl: ""
+});
   const [editSettings, setEditSettings] = useState(starterSettings);
   const [filter, setFilter] = useState("All");
+  useEffect(() => {
+  if (!firebaseReady) return;
+
+  return onSnapshot(
+    collection(db, "musicTracks"),
+    snap => {
+      setMusicTracks(
+        snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      );
+    },
+    err => setNotice("Music: " + err.message)
+  );
+}, []);
 const [contactMessage, setContactMessage] = useState({
   name: "",
   email: "",
@@ -366,6 +385,85 @@ async function submitContact(e) {
     catch(err) { notify("Publish failed: "+err.message); }
   }
   async function saveSettings(e) {
+
+async function addMusicTrack(e) {
+  e.preventDefault();
+
+  if (!canManageStaff) {
+    return notify("Only Owner or Co-Founder can manage music.");
+  }
+
+  const title = musicForm.title.trim();
+  const artist = musicForm.artist.trim();
+  const audioUrl = musicForm.audioUrl.trim();
+
+  if (!title || !audioUrl) {
+    return notify("Please enter song title and audio URL.");
+  }
+
+  try {
+    const parsedUrl = new URL(audioUrl);
+
+    if (parsedUrl.protocol !== "https:") {
+      return notify("Please use a secure HTTPS audio URL.");
+    }
+
+    await addDoc(collection(db, "musicTracks"), {
+      title,
+      artist: artist || "ANTOR RIFT",
+      audioUrl,
+      createdAt: serverTimestamp()
+    });
+
+    setMusicForm({ title: "", artist: "", audioUrl: "" });
+    notify("Music track added successfully.");
+  } catch (err) {
+    notify("Could not add music: " + err.message);
+  }
+}
+
+async function setDefaultMusic(trackId) {
+  if (!canManageStaff) {
+    return notify("Only Owner or Co-Founder can manage music.");
+  }
+
+  try {
+    await setDoc(
+      doc(db, "site", "settings"),
+      { musicDefaultTrackId: trackId },
+      { merge: true }
+    );
+
+    notify("Default song updated.");
+  } catch (err) {
+    notify("Could not set default song: " + err.message);
+  }
+}
+
+async function deleteMusicTrack(trackId) {
+  if (!canManageStaff) {
+    return notify("Only Owner or Co-Founder can manage music.");
+  }
+
+  if (!window.confirm("Delete this music track?")) return;
+
+  try {
+    await deleteDoc(doc(db, "musicTracks", trackId));
+
+    if (settings.musicDefaultTrackId === trackId) {
+      await setDoc(
+        doc(db, "site", "settings"),
+        { musicDefaultTrackId: "" },
+        { merge: true }
+      );
+    }
+
+    notify("Music track deleted.");
+  } catch (err) {
+    notify("Could not delete music: " + err.message);
+  }
+}
+
     e.preventDefault();
     if (!canManageStaff) return notify("Only the Owner or Co-Founder can change site settings.");
     try { await setDoc(doc(db,"site","settings"),editSettings,{merge:true}); notify("Website settings saved."); }
@@ -445,6 +543,10 @@ async function submitContact(e) {
   }
 
   return <div className="app-shell">
+    <MusicPlayer
+  tracks={musicTracks}
+  defaultTrackId={settings.musicDefaultTrackId || ""}
+/>
     <div className="topline"><span><Zap size={13}/> THE OFFICIAL ANTOR RIFT GAMING HUB</span><span>PLAY • FIGHT • DOMINATE</span></div>
     <header className="header">
       <button className="brand" onClick={()=>go("home")}><img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT logo"/><span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span></button>
@@ -594,6 +696,7 @@ async function submitContact(e) {
         : <div className="admin-layout"><aside className="admin-side"><div className="admin-user"><div className="admin-avatar">{(adminRecord?.name || user.displayName || user.email || "AR").slice(0,2).toUpperCase()}</div><div><b>{isOwner ? "Sajal Hossen Antor" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "OWNER • FULL ACCESS" : (adminRecord?.position || adminRecord?.role || "STAFF").toString().toUpperCase()}</small></div></div>
           <div className="admin-userline"><b>{isOwner ? "OWNER CONTROL" : (adminRecord?.name || user.displayName || user.email)}</b><small>{isOwner ? "ALL PERMISSIONS" : "AUTHORIZED STAFF SESSION"}</small></div>
           {[["overview","Overview",LayoutDashboard,true],["applications","Applications",ListChecks,can("viewApplications") || can("manageApplications")],["contacts","Contact Messages",Mail,can("viewContactMessages") || can("manageContactMessages")],["games","Games",Gamepad2,can("manageGames")],["giveaways","Giveaways",Gift,can("manageGiveaways")],["announcements","Announcements",Megaphone,can("manageAnnouncements") || can("manageUpdates")],["leadership","Leadership",Users,can("manageLeadership")],["staff","Staff Access",ShieldCheck,canManageStaff],["settings","Site Settings",Settings,canManageStaff],["maintenance","Maintenance Mode",Settings,isOwner]].filter(x=>x[3]).map(([id,label,Icon])=><button key={id} className={adminTab===id?"selected":""} onClick={()=>setAdminTab(id)}><Icon size={17}/>{label}</button>)}<button onClick={doLogout}><LogIn size={17}/>Log Out</button></aside>
+          ["music","Music Manager",Activity,canManageStaff],["settings","Site Settings",Settings,canManageStaff],
           <div className="admin-content">
             {adminTab==="overview" && <><div className="admin-welcome"><div><small>WELCOME BACK</small><h3>{isOwner?"Owner Dashboard":(adminRecord?.name || user.displayName || user.email)}</h3><p className="staff-role-label">{isOwner?"OWNER — FULL CONTROL":(adminRecord?.position || "STAFF ACCESS")}</p></div><span className="status-pill">SECURE SESSION</span></div><div className="metric-grid"><Metric icon={<Users/>} label="Applications" value={can("viewApplications")?applications.length:"—"}/><Metric icon={<Gamepad2/>} label="Games" value={games.length}/><Metric icon={<Gift/>} label="Giveaways" value={giveaways.length}/><Metric icon={<Bell/>} label="Updates" value={news.length}/></div><div className="admin-hint"><Sparkles/><div><b>{isOwner?"You have complete Owner access.":"Your assigned access is active."}</b><p>{isOwner?"Manage leadership, assign staff permissions and control every website section.":"Only the sections assigned to this account are available in the dashboard."}</p></div></div></>}
             {adminTab==="applications" && (can("viewApplications") || can("manageApplications")) && <><AdminTitle title="Community Applications" desc="Review submissions and update their status."/>{applications.length===0?<Empty text="No applications received yet."/>:<div className="application-list">{applications.map(a=><article className="application-row" key={a.id}><div><span className="status-pill">{a.status||"New"}</span><h4>{a.name} <small>• {a.game}</small></h4><p>{a.email} {a.discord&&" • "+a.discord}</p><p>{a.message||"No message provided."}</p><a className="mail-reply" href={`mailto:${encodeURIComponent(a.email||"")}?subject=${encodeURIComponent("ANTOR RIFT Application Update")}`}><Mail size={14}/> Reply by Email</a></div>{can("manageApplications")&&<select value={a.status||"New"} onChange={e=>changeApplicationStatus(a,e.target.value)}><option>New</option><option>Reviewing</option><option>Interview</option><option>Accepted</option><option>Rejected</option></select>}</article>)}</div>}</>}
@@ -604,6 +707,76 @@ async function submitContact(e) {
             {adminTab==="leadership" && can("manageLeadership") && <><AdminTitle title="Leadership Profiles" desc="Founder is the Owner. Add public leadership profiles for Founder, Co-Founder, Higher Admin and Admin."/><form className="admin-form-grid" onSubmit={async e=>{e.preventDefault();try{await addDoc(collection(db,"leadership"),{...memberForm,rating:Number(memberForm.rating),createdAt:serverTimestamp()});setMemberForm({name:"",position:"Co-Founder",description:"",rating:5,photoUrl:"",socialUrl:"",active:true});notify("Leadership profile added.");}catch(err){notify("Could not save profile: "+err.message);}}}><input required placeholder="Member name" value={memberForm.name} onChange={e=>setMemberForm({...memberForm,name:e.target.value})}/><select value={memberForm.position} onChange={e=>setMemberForm({...memberForm,position:e.target.value})}>{LEADERSHIP_POSITIONS.map(p=><option key={p}>{p}</option>)}</select><input className="span-two" placeholder="Profile picture URL (optional)" value={memberForm.photoUrl} onChange={e=>setMemberForm({...memberForm,photoUrl:e.target.value})}/><textarea className="span-two" placeholder="Short description" value={memberForm.description} onChange={e=>setMemberForm({...memberForm,description:e.target.value})}/><input type="number" min="0" max="5" value={memberForm.rating} onChange={e=>setMemberForm({...memberForm,rating:e.target.value})} placeholder="Star rating"/><input placeholder="Social link (optional)" value={memberForm.socialUrl} onChange={e=>setMemberForm({...memberForm,socialUrl:e.target.value})}/><label className="check-label"><input type="checkbox" checked={memberForm.active} onChange={e=>setMemberForm({...memberForm,active:e.target.checked})}/> Active profile</label><button className="btn primary"><Plus size={16}/> Add Member</button></form><div className="manage-list">{leadership.map(m=><div key={m.id}><span><Star size={15}/> {m.name} — {m.position}</span><button className="icon-btn" onClick={async()=>{const name=window.prompt("Member name",m.name||"");if(name===null)return;const position=window.prompt("Position: Founder, Co-Founder, Higher Admin, Admin",m.position||"Founder");if(!position||!LEADERSHIP_POSITIONS.includes(position))return notify("Invalid position.");const description=window.prompt("Short description",m.description||"");if(description===null)return;const photoUrl=window.prompt("Profile picture URL",m.photoUrl||"");if(photoUrl===null)return;const socialUrl=window.prompt("Optional social link",m.socialUrl||"");if(socialUrl===null)return;const rating=Number(window.prompt("Star rating (0–5)",String(m.rating??5)));if(!Number.isFinite(rating)||rating<0||rating>5)return notify("Rating must be between 0 and 5.");const active=window.confirm("Keep this profile active? Press Cancel to set Inactive.");try{await updateDoc(doc(db,"leadership",m.id),{name,position,description,photoUrl,socialUrl,rating,active});notify("Member profile updated.");}catch(err){notify(err.message);}}}>Edit</button><button className="icon-btn danger" onClick={()=>removeItem("leadership",m.id)}><Trash2 size={16}/></button></div>)}</div></>}
             {adminTab==="staff" && canManageStaff && <><AdminTitle title="Staff Access Control" desc={isOwner ? "Owner control: create, promote, change or remove any admin role. Only you can appoint or remove a Co-Founder." : "Co-Founder control: assign permissions and manage Higher Admins, Admins and Staff. Co-Founder status is Owner-only."}/><form className="admin-form-grid" onSubmit={async e=>{e.preventDefault();if(!staffForm.uid.trim())return notify("Enter the Firebase Auth UID.");try{const targetUid=staffForm.uid.trim();if(targetUid===OWNER_UID)return notify("The Owner account is protected.");const existing=adminMembers.find(m=>m.id===targetUid);if(existing?.role==="coFounder" && !isOwner)return notify("Only the Owner can change the Co-Founder account.");if(staffForm.position==="Co-Founder" && !isOwner)return notify("Only the Owner can appoint a Co-Founder.");const roleMap={"Co-Founder":"coFounder","Higher Admin":"higherAdmin","Admin":"admin","Staff":"staff"};const role=roleMap[staffForm.position] || "admin";const staffData={name:staffForm.name.trim(),role,position:staffForm.position,permissions:staffForm.permissions,enabled:staffForm.enabled,updatedAt:serverTimestamp()};if(!existing)staffData.createdAt=serverTimestamp();await setDoc(doc(db,"admins",targetUid),staffData,{merge:true});setStaffForm({uid:"",name:"",position:"Admin",permissions:[],enabled:true});notify("Access saved successfully.");}catch(err){notify("Could not save access: "+err.message);}}}><input required placeholder="Firebase Auth UID" value={staffForm.uid} onChange={e=>setStaffForm({...staffForm,uid:e.target.value})}/><input placeholder="Staff display name (optional)" value={staffForm.name} onChange={e=>setStaffForm({...staffForm,name:e.target.value})}/><select value={staffForm.position} onChange={e=>setStaffForm({...staffForm,position:e.target.value})}><option>Admin</option><option>Higher Admin</option><option>Staff</option>{isOwner && <option>Co-Founder</option>}</select><div className="permission-grid span-two">{STAFF_PERMISSIONS.map(([key,label])=><label className="check-label" key={key}><input type="checkbox" checked={staffForm.permissions.includes(key)} onChange={e=>setStaffForm(f=>({...f,permissions:e.target.checked?[...f.permissions,key]:f.permissions.filter(p=>p!==key)}))}/>{label}</label>)}</div><label className="check-label"><input type="checkbox" checked={staffForm.enabled} onChange={e=>setStaffForm({...staffForm,enabled:e.target.checked})}/> Enable account</label><button className="btn primary">Save Staff Access</button></form><div className="manage-list">{adminMembers.filter(m=>m.id!==OWNER_UID && (isOwner || m.role!=="coFounder")).map(m=><div key={m.id}><span><ShieldCheck size={15}/> {m.name||m.id} — {m.position||m.role||"staff"} {m.enabled===false?"(Disabled)":"(Active)"}</span><button className="icon-btn" onClick={async()=>{const enabled=m.enabled===false;try{await updateDoc(doc(db,"admins",m.id),{enabled,updatedAt:serverTimestamp()});notify(enabled?"Account enabled.":"Account disabled.");}catch(err){notify(err.message);}}}>{m.enabled===false?"Enable":"Disable"}</button>{isOwner&&<button className="icon-btn" onClick={()=>{setStaffForm({uid:m.id,name:m.name||"",position:m.position||"Admin",permissions:Array.isArray(m.permissions)?m.permissions:[],enabled:m.enabled!==false});notify("Account loaded into the form. Edit and save to apply changes.");}}>Edit</button>}{isOwner&&<button className="icon-btn danger" onClick={()=>removeItem("admins",m.id)}><Trash2 size={16}/></button>}</div>)}</div><p className="tiny-note">Founder/Owner has final control. Co-Founder receives full dashboard access and can manage Higher Admin, Admin and Staff accounts. Only the Owner can appoint or remove a Co-Founder; the Owner account is protected.</p></>}
             {adminTab==="settings" && canManageStaff && <><AdminTitle title="Website Settings" desc="Manage existing streaming and interview destinations."/><form className="admin-settings" onSubmit={saveSettings}><label>Discord Interview URL<input value={editSettings.interviewUrl} onChange={e=>setEditSettings({...editSettings,interviewUrl:e.target.value})}/></label><label>YouTube Channel / Live URL<input value={editSettings.liveYoutube} onChange={e=>setEditSettings({...editSettings,liveYoutube:e.target.value})}/></label><label>Facebook Live URL<input value={editSettings.liveFacebook} onChange={e=>setEditSettings({...editSettings,liveFacebook:e.target.value})}/></label><label>Twitch URL<input value={editSettings.liveTwitch} onChange={e=>setEditSettings({...editSettings,liveTwitch:e.target.value})}/></label><label>Application notification email<input type="email" value={editSettings.applicationEmail} onChange={e=>setEditSettings({...editSettings,applicationEmail:e.target.value})}/></label><button className="btn primary">Save Settings <CheckCircle2 size={16}/></button></form></>}
+            
+{adminTab==="music" && canManageStaff && <>
+  <AdminTitle
+    title="ANTOR RIFT Music Manager"
+    desc="Add music tracks, manage your playlist and choose the default song."
+  />
+
+  <form className="admin-form-grid" onSubmit={addMusicTrack}>
+    <input
+      required
+      placeholder="Song Title"
+      value={musicForm.title}
+      onChange={e=>setMusicForm({...musicForm,title:e.target.value})}
+    />
+
+    <input
+      placeholder="Artist Name"
+      value={musicForm.artist}
+      onChange={e=>setMusicForm({...musicForm,artist:e.target.value})}
+    />
+
+    <input
+      required
+      className="span-two"
+      type="url"
+      placeholder="MP3 Audio URL (https://...)"
+      value={musicForm.audioUrl}
+      onChange={e=>setMusicForm({...musicForm,audioUrl:e.target.value})}
+    />
+
+    <button className="btn primary" type="submit">
+      <Plus size={16}/> Add Music
+    </button>
+  </form>
+
+  <AdminTitle
+    title="Music Playlist"
+    desc={`${musicTracks.length} songs available`}
+  />
+
+  <div className="manage-list">
+    {musicTracks.length === 0
+      ? <Empty text="No music tracks added yet."/>
+      : musicTracks.map(track=>
+        <div key={track.id}>
+          <span>
+            <Activity size={16}/>
+            {track.title} — {track.artist || "ANTOR RIFT"}
+            {settings.musicDefaultTrackId === track.id && " ★ DEFAULT"}
+          </span>
+
+          <button
+            className="icon-btn"
+            onClick={()=>setDefaultMusic(track.id)}
+          >
+            Set Default
+          </button>
+
+          <button
+            className="icon-btn danger"
+            onClick={()=>deleteMusicTrack(track.id)}
+          >
+            <Trash2 size={16}/>
+          </button>
+        </div>
+      )
+    }
+  </div>
+</>}
+
             {adminTab==="maintenance" && isOwner && <><AdminTitle title="Owner-only Maintenance Mode" desc="When enabled, visitors will see the maintenance screen. The Owner account can still access the website and dashboard."/><form className="admin-settings" onSubmit={saveMaintenance}><label className="check-label"><input type="checkbox" checked={editMaintenance.enabled} onChange={e=>setEditMaintenance({...editMaintenance,enabled:e.target.checked})}/> Enable Maintenance Mode</label><label>Visitor message<textarea rows="4" value={editMaintenance.message} onChange={e=>setEditMaintenance({...editMaintenance,message:e.target.value})}/></label><label>Expected return message<input value={editMaintenance.expectedTime} onChange={e=>setEditMaintenance({...editMaintenance,expectedTime:e.target.value})}/></label><button className="btn primary">Save Maintenance Settings <CheckCircle2 size={16}/></button><p className="tiny-note">Only the Owner can enable, disable or edit this mode. Co-Founder and other staff accounts do not bypass the maintenance screen.</p></form></>}
           </div></div>}
       </PageIntro>}
@@ -661,5 +834,132 @@ function LiveCard({title,desc,href,icon}) { return <article className="live-card
 function Metric({icon,label,value}) { return <div className="metric"><span>{icon}</span><small>{label}</small><b>{value}</b></div>; }
 function AdminTitle({title,desc}) { return <div className="admin-title"><h3>{title}</h3><p>{desc}</p></div>; }
 function Empty({text}) { return <div className="empty-state"><Sparkles/><p>{text}</p></div>; }
+
+function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
+  const audioRef = useRef(null);
+  const [activeTrackId, setActiveTrackId] = useState("");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [volume, setVolume] = useState(0.7);
+  const [playerMessage, setPlayerMessage] = useState("Choose a song and press Play.");
+
+  const activeTrack = tracks.find(t => t.id === activeTrackId);
+
+  useEffect(() => {
+    if (!tracks.length) {
+      setActiveTrackId("");
+      setIsPlaying(false);
+      return;
+    }
+
+    if (defaultTrackId && tracks.some(t => t.id === defaultTrackId)) {
+      setActiveTrackId(defaultTrackId);
+    } else {
+      setActiveTrackId(current =>
+        tracks.some(t => t.id === current) ? current : tracks[0].id
+      );
+    }
+  }, [tracks, defaultTrackId]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !activeTrack) return;
+
+    audio.load();
+    setIsPlaying(false);
+    setPlayerMessage("Press Play to start listening.");
+  }, [activeTrackId]);
+
+  async function playMusic() {
+    if (!audioRef.current || !activeTrack) {
+      setPlayerMessage("No music available yet.");
+      return;
+    }
+
+    try {
+      await audioRef.current.play();
+      setIsPlaying(true);
+      setPlayerMessage("Now playing");
+    } catch {
+      setIsPlaying(false);
+      setPlayerMessage("Tap Play to allow music in your browser.");
+    }
+  }
+
+  function pauseMusic() {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    setPlayerMessage("Music paused.");
+  }
+
+  function stopMusic() {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setIsPlaying(false);
+    setPlayerMessage("Music stopped.");
+  }
+
+  function changeTrack(direction) {
+    if (!tracks.length) return;
+
+    const currentIndex = tracks.findIndex(t => t.id === activeTrackId);
+    const nextIndex = currentIndex < 0
+      ? 0
+      : (currentIndex + direction + tracks.length) % tracks.length;
+
+    setActiveTrackId(tracks[nextIndex].id);
+  }
+
+  return (
+    <section className={`ar-music-player ${isPlaying ? "is-playing" : ""}`}>
+      <audio
+        ref={audioRef}
+        src={activeTrack?.audioUrl || undefined}
+        onEnded={() => changeTrack(1)}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onError={() => setPlayerMessage("This audio URL could not be played.")}
+      />
+
+      <div className="ar-music-visual">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+
+      <div className="ar-music-info">
+        <small>ANTOR RIFT MUSIC</small>
+        <strong>{activeTrack?.title || "No Song Selected"}</strong>
+        <span>{activeTrack?.artist || "Your Gaming Universe"}</span>
+        <small>{playerMessage}</small>
+      </div>
+
+      <div className="ar-music-controls">
+        <button type="button" onClick={() => changeTrack(-1)} disabled={!tracks.length} aria-label="Previous song">⏮</button>
+        <button type="button" onClick={isPlaying ? pauseMusic : playMusic} disabled={!activeTrack} aria-label={isPlaying ? "Pause" : "Play"}>
+          {isPlaying ? "Ⅱ" : "▶"}
+        </button>
+        <button type="button" onClick={stopMusic} disabled={!activeTrack} aria-label="Stop">■</button>
+        <button type="button" onClick={() => changeTrack(1)} disabled={!tracks.length} aria-label="Next song">⏭</button>
+      </div>
+
+      <div className="ar-music-volume">
+        <span>🔊</span>
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          value={volume}
+          onChange={e => setVolume(Number(e.target.value))}
+          aria-label="Music volume"
+        />
+      </div>
+    </section>
+  );
+}
 
 createRoot(document.getElementById("root")).render(<App />);

@@ -1,9 +1,9 @@
+
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
+import { getStorage } from "firebase/storage";
 
-// Firebase Web App configuration for the existing ANTOR RIFT project.
-// These browser config values identify the project; Firestore Rules protect data.
 const firebaseConfig = {
   apiKey: "AIzaSyAiugg8fDx1mbM0sc3ZPdt5AacgOOVuGsU",
   authDomain: "antor-rift-gaming-platform.firebaseapp.com",
@@ -24,3 +24,4 @@ export const firebaseReady = requiredConfigPresent;
 export const app = firebaseReady ? initializeApp(firebaseConfig) : null;
 export const auth = app ? getAuth(app) : null;
 export const db = app ? getFirestore(app) : null;
+export const storage = app ? getStorage(app) : null;
