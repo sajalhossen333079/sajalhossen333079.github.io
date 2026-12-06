@@ -246,12 +246,120 @@
 @media(prefers-reduced-motion:reduce){.ar-system-screen *{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}}
 
 
-/* ANTOR RIFT in-app PWA update prompt */
-.pwa-update-banner{position:fixed;z-index:99999;left:50%;bottom:22px;transform:translateX(-50%);width:min(680px,calc(100vw - 28px));display:flex;align-items:center;gap:13px;padding:13px 15px;border:1px solid rgba(91,171,255,.48);border-radius:16px;background:linear-gradient(115deg,rgba(12,20,43,.97),rgba(35,16,58,.97));box-shadow:0 18px 65px rgba(0,0,0,.58),0 0 32px rgba(42,139,255,.18);backdrop-filter:blur(18px);animation:pwaUpdateIn .45s cubic-bezier(.2,.8,.2,1) both}
-.pwa-update-mark{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border-radius:13px;color:#aeeaff;background:linear-gradient(145deg,rgba(28,143,255,.25),rgba(165,74,255,.25));border:1px solid rgba(108,180,255,.35);box-shadow:inset 0 0 18px rgba(75,158,255,.13),0 0 18px rgba(87,144,255,.13)}
-.pwa-update-copy{min-width:0;flex:1;display:grid;gap:4px}.pwa-update-copy strong{font:900 12px 'Barlow Condensed',sans-serif;letter-spacing:1.3px;color:#f5f8ff}.pwa-update-copy span{font-size:10px;line-height:1.45;color:#b9c7df}
-.pwa-update-action{flex:0 0 auto;border:0;border-radius:9px;padding:11px 14px;background:linear-gradient(110deg,#237de9,#8c45df);color:white;font-size:10px;font-weight:900;letter-spacing:.7px;box-shadow:0 7px 22px rgba(58,113,240,.26);cursor:pointer}.pwa-update-action:disabled{opacity:.65;cursor:wait}
-.pwa-update-later{align-self:flex-start;border:0;background:transparent;color:#aeb8d0;font-size:22px;line-height:1;padding:0 1px;cursor:pointer}
-@keyframes pwaUpdateIn{from{opacity:0;transform:translate(-50%,18px) scale(.97)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
-@media(max-width:560px){.pwa-update-banner{bottom:12px;gap:9px;padding:11px;border-radius:13px}.pwa-update-mark{width:35px;height:35px;flex-basis:35px}.pwa-update-copy strong{font-size:10px}.pwa-update-copy span{font-size:9px}.pwa-update-action{padding:10px 9px;font-size:9px}}
-@media(prefers-reduced-motion:reduce){.pwa-update-banner{animation:none}}
+/* ANTOR RIFT: time left, music player centre, Debiganj weather right */
+.player-utility-row {
+  display: grid;
+  grid-template-columns: minmax(150px, .82fr) minmax(0, 4.1fr) minmax(150px, .82fr);
+  align-items: stretch;
+  gap: 12px;
+  width: min(96%, 1320px);
+  margin: 14px auto;
+}
+.player-utility-row .ar-music-player {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  height: 100%;
+}
+.player-side-card {
+  min-width: 0;
+  min-height: 108px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  padding: 13px 15px;
+  border: 1px solid rgba(0, 217, 255, .24);
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(13, 17, 35, .96), rgba(12, 9, 25, .96));
+  box-shadow: inset 0 1px rgba(255,255,255,.035), 0 0 18px rgba(0, 190, 255, .06);
+  overflow: hidden;
+}
+.player-side-card small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #48dfff;
+  font-size: 8px;
+  line-height: 1.3;
+  letter-spacing: 1.2px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.player-side-card strong {
+  display: block;
+  color: #f5f4ff;
+  font: 800 clamp(17px, 1.7vw, 25px)/1 'Barlow Condensed', sans-serif;
+  white-space: nowrap;
+  text-shadow: 0 0 14px rgba(0, 217, 255, .18);
+}
+.player-side-card span {
+  display: block;
+  color: #a9a9c1;
+  font-size: 9px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.player-weather-card {
+  border-color: rgba(168, 85, 247, .28);
+  box-shadow: inset 0 1px rgba(255,255,255,.035), 0 0 18px rgba(168, 85, 247, .07);
+}
+.player-weather-card small { color: #c28aff; }
+.notification-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(0, 217, 255, .42);
+  border-radius: 7px;
+  background: rgba(0, 217, 255, .08);
+  color: #b9f4ff;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .7px;
+  white-space: nowrap;
+  transition: .2s ease;
+}
+.notification-shortcut:hover:not(:disabled) {
+  background: rgba(0, 217, 255, .18);
+  box-shadow: 0 0 15px rgba(0, 217, 255, .16);
+}
+.notification-shortcut:disabled {
+  cursor: default;
+  opacity: .82;
+  border-color: rgba(93, 224, 161, .42);
+  color: #8de8b6;
+}
+@media (max-width: 900px) {
+  .player-utility-row {
+    grid-template-columns: minmax(125px, .82fr) minmax(0, 3.2fr) minmax(125px, .82fr);
+    gap: 8px;
+  }
+  .player-side-card { padding: 10px; }
+  .player-side-card small { font-size: 7px; letter-spacing: .7px; }
+  .player-side-card span { font-size: 8px; }
+  .notification-shortcut { font-size: 8px; padding: 0 8px; }
+}
+@media (max-width: 680px) {
+  .player-utility-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    width: 94%;
+  }
+  .player-utility-row .ar-music-player { grid-column: 1 / -1; grid-row: 2; }
+  .player-clock-card { grid-column: 1; grid-row: 1; }
+  .player-weather-card { grid-column: 2; grid-row: 1; }
+  .player-side-card { min-height: 75px; padding: 10px 11px; }
+  .player-side-card strong { font-size: 20px; }
+  .player-side-card small { font-size: 7px; white-space: normal; }
+  .header-actions { gap: 6px; }
+  .notification-shortcut { min-height: 31px; max-width: 112px; white-space: normal; line-height: 1.1; font-size: 7px; padding: 5px 7px; }
+}
+
+@media (max-width: 520px) {
+  .notification-shortcut { width: 36px; min-width: 36px; max-width: 36px; height: 34px; padding: 0; gap: 0; font-size: 0; white-space: nowrap; }
+  .notification-shortcut svg { width: 16px; height: 16px; flex: 0 0 auto; }
+}

@@ -5,6 +5,7 @@ import {
   orderBy, query, serverTimestamp, setDoc, updateDoc
 } from "firebase/firestore";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
 import {
   Activity, ArrowUpRight, Bell, CheckCircle2, ChevronDown, ChevronRight,
   CircleHelp, Clock3, ExternalLink, Gamepad2, Gift, Globe2, Instagram,
@@ -12,13 +13,14 @@ LayoutDashboard, ListChecks, LogIn, Mail, Megaphone, Menu, MessageCircle, Plus,
   Send, Settings, ShieldCheck, Sparkles, Star, Swords, Trash2, Trophy,
   Users, X, Youtube, Zap
 } from "lucide-react";
-import { auth, db, firebaseReady } from "./firebase";
+import { app, auth, db, firebaseReady } from "./firebase";
 import "./style.css";
 
 const DISCORD_URL = "https://discord.gg/EUERXnQb3N";
 const YOUTUBE_URL = "https://www.youtube.com/@antorrift";
 const BUSINESS_EMAIL = "antorrift@gmail.com";
 const DOWNLOAD_URL = import.meta.env.VITE_DOWNLOAD_URL || "";
+const FIREBASE_VAPID_KEY = (import.meta.env.VITE_FIREBASE_VAPID_KEY || "").trim();
 const OWNER_UID = "iG90zkJYecMxn6TznMcsmWEo0gB2";
 const LEADERSHIP_POSITIONS = ["Founder", "Co-Founder", "Higher Admin", "Admin"];
 const STAFF_PERMISSIONS = [
@@ -94,6 +96,8 @@ function App() {
   // In-app PWA update state: keep the installed ANTOR RIFT app on the same identity.
   const [pwaUpdateAvailable, setPwaUpdateAvailable] = useState(false);
   const [pwaUpdating, setPwaUpdating] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const updateRegistrationRef = useRef(null);
   const updateApplyingRef = useRef(false);
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -389,6 +393,121 @@ useEffect(() => {
 
   function go(id) { setSection(id); setMobileMenu(false); window.scrollTo({top:0,behavior:"smooth"}); }
   function notify(message) { setNotice(message); window.setTimeout(() => setNotice(""), 5200); }
+  async function registerPushSubscription({ askPermission = false } = {}) {
+    if (!firebaseReady || !app) throw new Error("Firebase is not connected.");
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+      throw new Error("This browser does not support web push notifications.");
+    }
+    if (!(await isSupported())) throw new Error("Firebase push notifications are not supported by this browser.");
+    if (!FIREBASE_VAPID_KEY || FIREBASE_VAPID_KEY.includes("PASTE_")) {
+      throw new Error("Firebase Web Push VAPID public key is missing. Add VITE_FIREBASE_VAPID_KEY to your .env and Netlify settings.");
+    }
+
+    let permission = Notification.permission;
+    if (permission !== "granted" && askPermission) permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      if (permission === "denied") throw new Error("Notifications are blocked for this site. Open browser Site settings → Notifications and allow antor-rift.netlify.app.");
+      throw new Error("Notification permission was not granted.");
+    }
+
+    let registration = await navigator.serviceWorker.getRegistration("/");
+    if (!registration) registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey: FIREBASE_VAPID_KEY,
+      serviceWorkerRegistration: registration
+    });
+    if (!token) throw new Error("Firebase did not return a push token. Try again after refreshing the app.");
+
+    const response = await fetch("/.netlify/functions/register-push-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, userAgent: navigator.userAgent.slice(0, 240) })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Could not save this device's notification subscription.");
+    return result;
+  }
+
+  async function enablePushNotifications() {
+    if (pushBusy || pushEnabled) return;
+    setPushBusy(true);
+    try {
+      await registerPushSubscription({ askPermission: true });
+      setPushEnabled(true);
+      notify("ANTOR RIFT notifications are enabled on this device!");
+    } catch (error) {
+      console.error("ANTOR RIFT push subscription:", error);
+      notify(error.message || "Could not enable notifications.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function sendContentPush({ type, title, body, url }) {
+    try {
+      if (!auth?.currentUser) throw new Error("Please sign in to the Admin Dashboard again.");
+      const idToken = await auth.currentUser.getIdToken();
+      const response = await fetch("/.netlify/functions/send-push-notification", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ type, title, body, url })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "The notification service is not configured yet.");
+      return { ok: true, ...result };
+    } catch (error) {
+      console.error("ANTOR RIFT notification send failed:", error);
+      return { ok: false, error: error.message || "Notification send failed." };
+    }
+  }
+
+  // If a visitor previously allowed notifications, refresh and sync this device's token.
+  useEffect(() => {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    let active = true;
+    registerPushSubscription({ askPermission: false })
+      .then(() => { if (active) setPushEnabled(true); })
+      .catch(error => console.warn("ANTOR RIFT push token refresh:", error));
+    return () => { active = false; };
+  }, []);
+
+  // Messages received while the website is open are shown as an in-app toast.
+  useEffect(() => {
+    let active = true;
+    let unsubscribe = null;
+    (async () => {
+      if (!firebaseReady || !app || !(await isSupported())) return;
+      const messaging = getMessaging(app);
+      const stop = onMessage(messaging, payload => {
+        const title = payload.notification?.title || "ANTOR RIFT";
+        const body = payload.notification?.body || "You have a new update.";
+        const target = typeof payload.data?.url === "string" && payload.data.url.startsWith("/") && !payload.data.url.startsWith("//")
+          ? payload.data.url
+          : "/";
+        if (active) notify(`${title}: ${body}`);
+        if (active && "Notification" in window && Notification.permission === "granted") {
+          navigator.serviceWorker.ready
+            .then(registration => registration.showNotification(title, {
+              body,
+              icon: "/icons/icon-192.png",
+              badge: "/icons/icon-192.png",
+              data: { url: target },
+              tag: `antor-rift-foreground-${Date.now()}`
+            }))
+            .catch(error => console.warn("ANTOR RIFT foreground system notification:", error));
+        }
+      });
+      if (active) unsubscribe = stop;
+      else stop();
+    })().catch(error => console.warn("ANTOR RIFT foreground messaging:", error));
+    return () => { active = false; unsubscribe?.(); };
+  }, []);
 async function submitContact(e) {
   e.preventDefault();
   if (!contactMessage.name.trim() || !contactMessage.email.trim() || !contactMessage.message.trim()) {
@@ -493,18 +612,52 @@ async function submitContact(e) {
   async function addGame(e) {
     e.preventDefault();
     if (!can("manageGames")) return notify("You do not have permission to manage games.");
-    try { await addDoc(collection(db,"games"),{...newGame,createdAt:serverTimestamp()}); setNewGame({name:"",genre:"",type:"Online",icon:"🎮",url:"",description:"",application:false}); notify("Game added."); }
-    catch(err) { notify("Could not add game: "+err.message); }
+    try {
+      const publishedGame = { ...newGame };
+      await addDoc(collection(db,"games"),{...publishedGame,createdAt:serverTimestamp()});
+      setNewGame({name:"",genre:"",type:"Online",icon:"🎮",url:"",description:"",application:false});
+      const push = await sendContentPush({
+        type: "game",
+        title: `New Game Added: ${publishedGame.name}`,
+        body: publishedGame.description || `${publishedGame.name} has been added to the ANTOR RIFT game library.`,
+        url: "/games"
+      });
+      const pushSummary = !push.ok
+        ? `Game added, but push could not be sent: ${push.error}`
+        : push.targetCount === 0
+          ? "Game added. No devices have enabled notifications yet."
+          : `Game added. FCM accepted ${push.successCount || 0}/${push.targetCount} subscribed device notifications.`;
+      notify(pushSummary);
+    } catch(err) { notify("Could not add game: "+err.message); }
   }
   async function addPost(kind,e) {
     e.preventDefault();
     if (kind === "giveaway" && !can("manageGiveaways")) return notify("You do not have permission.");
     if (kind !== "giveaway" && !(can("manageAnnouncements") || can("manageUpdates"))) return notify("You do not have permission.");
     const col = kind === "giveaway" ? "giveaways" : "announcements";
+    const publishedPost = { ...newPost };
     const data = kind === "giveaway"
-      ? {title:newPost.title,description:newPost.description,prize:newPost.prize,status:"Open",active:true,createdAt:serverTimestamp()}
-      : {title:newPost.title,body:newPost.description,date:new Date().toLocaleDateString(),createdAt:serverTimestamp()};
-    try { await addDoc(collection(db,col),data); setNewPost({title:"",description:"",prize:""}); notify("Published successfully."); }
+      ? {title:publishedPost.title,description:publishedPost.description,prize:publishedPost.prize,status:"Open",active:true,createdAt:serverTimestamp()}
+      : {title:publishedPost.title,body:publishedPost.description,date:new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Dhaka" }),createdAt:serverTimestamp()};
+    try {
+      await addDoc(collection(db,col),data);
+      setNewPost({title:"",description:"",prize:""});
+      const isGiveaway = kind === "giveaway";
+      const push = await sendContentPush({
+        type: isGiveaway ? "giveaway" : "announcement",
+        title: isGiveaway ? `New Giveaway: ${publishedPost.title}` : `ANTOR RIFT Update: ${publishedPost.title}`,
+        body: isGiveaway
+          ? `${publishedPost.prize ? `Prize: ${publishedPost.prize}. ` : ""}${publishedPost.description || "Open ANTOR RIFT to see the giveaway details."}`
+          : (publishedPost.description || "A new update is available on ANTOR RIFT."),
+        url: isGiveaway ? "/giveaways" : "/updates"
+      });
+      const pushSummary = !push.ok
+        ? `Published successfully, but push could not be sent: ${push.error}`
+        : push.targetCount === 0
+          ? "Published successfully. No devices have enabled notifications yet."
+          : `Published successfully. FCM accepted ${push.successCount || 0}/${push.targetCount} subscribed device notifications.`;
+      notify(pushSummary);
+    }
     catch(err) { notify("Publish failed: "+err.message); }
   }
 
@@ -713,7 +866,7 @@ async function deleteMusicTrack(trackId) {
       <button className="pwa-update-later" onClick={() => setPwaUpdateAvailable(false)} aria-label="Dismiss update notice">×</button>
     </aside>}
     {section !== "admin" && (
-      <MusicPlayer
+      <PlayerUtilityBar
         tracks={musicTracks}
         defaultTrackId={settings.musicDefaultTrackId || ""}
       />
@@ -722,7 +875,13 @@ async function deleteMusicTrack(trackId) {
     <header className="header">
       <button className="brand" onClick={()=>go("home")}><img src="/images/antor-rift-logo.jpg" alt="ANTOR RIFT logo"/><span>ANTOR <b>RIFT</b><small>GAMING UNIVERSE</small></span></button>
       <nav className={mobileMenu?"nav open":"nav"}>{navItems.map(([id,label])=><button key={id} className={section===id?"active":""} onClick={()=>go(id)}>{label}</button>)}</nav>
-      <div className="header-actions"><button className="admin-shortcut" onClick={()=>go("admin")}><ShieldCheck size={16}/> Admin</button><button className="menu-toggle" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Toggle menu">{mobileMenu?<X/>:<Menu/>}</button></div>
+      <div className="header-actions">
+        <button className="notification-shortcut" onClick={enablePushNotifications} disabled={pushBusy || pushEnabled} aria-label={pushEnabled ? "Notifications enabled" : "Enable ANTOR RIFT notifications"} title={pushEnabled ? "Notifications are enabled on this device" : "Allow ANTOR RIFT push notifications"}>
+          <Bell size={15}/> {pushBusy ? "CONNECTING…" : pushEnabled ? "NOTIFICATIONS ON" : "ENABLE NOTIFICATIONS"}
+        </button>
+        <button className="admin-shortcut" onClick={()=>go("admin")}><ShieldCheck size={16}/> Admin</button>
+        <button className="menu-toggle" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Toggle menu">{mobileMenu?<X/>:<Menu/>}</button>
+      </div>
     </header>
 
     {notice && <div className="toast"><CheckCircle2 size={17}/>{notice}<button onClick={()=>setNotice("")}><X size={15}/></button></div>}
@@ -737,7 +896,6 @@ async function deleteMusicTrack(trackId) {
           <div className="hero-visual"><div className="orbit orbit-one"></div><div className="orbit orbit-two"></div><div className="portrait-frame"><img src="/images/antor-photo-1.webp" alt="Antor Rift profile"/></div><div className="floating-tag tag-top"><Activity size={15}/> GAMER • CREATOR</div><div className="floating-tag tag-bottom"><span className="live-dot"></span> COMMUNITY ONLINE</div><div className="hero-mark">AR</div></div>
           <div className="hero-bottom"><span>01 / 09</span><span>SCROLL TO EXPLORE <ChevronDown size={15}/></span><span>EST. ANTOR RIFT</span></div>
         </section>
-        <HomeDateWeather/>
         <section className="section-wrap"><div className="section-heading"><div><span className="eyebrow">WHAT YOU CAN DO HERE</span><h2>ONE HUB. <span>ALL ACCESS.</span></h2></div><p>Jump into games, catch a livestream, join the community or take a break in the Fun Zone.</p></div>
           <div className="feature-grid">
             <Feature icon={<Gamepad2/>} number="01" title="Gaming Library" body="Explore the games I play and open their official pages." onClick={()=>go("games")}/>
@@ -959,12 +1117,50 @@ async function deleteMusicTrack(trackId) {
 }
 
 
-function HomeDateWeather(){
-  const [now,setNow]=useState(new Date()); const [weather,setWeather]=useState(null);
-  useEffect(()=>{const t=setInterval(()=>setNow(new Date()),1000);return()=>clearInterval(t)},[]);
-  useEffect(()=>{fetch("https://api.open-meteo.com/v1/forecast?latitude=26.105&longitude=88.721&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=Asia%2FDhaka").then(r=>r.json()).then(setWeather).catch(()=>{});},[]);
-  const label=c=>c===0?"Clear sky":c<=3?"Partly cloudy":c<=48?"Fog":c<=67?"Rain":c<=82?"Rain showers":"Thunderstorm";
-  return <section className="home-live-panel"><div><small>DATE & LOCAL TIME • BANGLADESH</small><strong>{now.toLocaleDateString("en-GB",{weekday:"long",day:"2-digit",month:"long",year:"numeric",timeZone:"Asia/Dhaka"})}</strong><b>{now.toLocaleTimeString("en-GB",{timeZone:"Asia/Dhaka"})}</b></div><div><small>WEATHER • DEBIGANJ</small><strong>{weather?`${Math.round(weather.current.temperature_2m)}°C`:"Loading…"}</strong><b>{weather?label(weather.current.weather_code):"Current weather"}</b>{weather&&<span>Humidity {weather.current.relative_humidity_2m}% · Wind {weather.current.wind_speed_10m} km/h</span>}</div></section>
+function PlayerUtilityBar({ tracks, defaultTrackId }) {
+  const [now, setNow] = useState(new Date());
+  const [weather, setWeather] = useState(null);
+  const [weatherError, setWeatherError] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadWeather = async () => {
+      try {
+        const response = await fetch("https://api.open-meteo.com/v1/forecast?latitude=26.105&longitude=88.721&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=Asia%2FDhaka");
+        if (!response.ok) throw new Error("Weather service unavailable");
+        const data = await response.json();
+        if (active) { setWeather(data); setWeatherError(false); }
+      } catch { if (active) setWeatherError(true); }
+    };
+    loadWeather();
+    const refresh = window.setInterval(loadWeather, 10 * 60 * 1000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, []);
+
+  const weatherLabel = code => code === 0 ? "Clear sky" : code <= 3 ? "Partly cloudy" : code <= 48 ? "Fog" : code <= 67 ? "Rain" : code <= 77 ? "Snow" : code <= 82 ? "Rain showers" : code <= 99 ? "Thunderstorm" : "Current conditions";
+  const dateText = now.toLocaleDateString("en-GB", { weekday:"short", day:"2-digit", month:"short", timeZone:"Asia/Dhaka" });
+  const timeText = now.toLocaleTimeString("en-GB", { hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false, timeZone:"Asia/Dhaka" });
+
+  return (
+    <div className="player-utility-row">
+      <aside className="player-side-card player-clock-card" aria-label="Bangladesh local time">
+        <small><Clock3 size={13}/> BANGLADESH TIME</small>
+        <strong>{timeText}</strong>
+        <span>{dateText} · UTC+6</span>
+      </aside>
+      <MusicPlayer tracks={tracks} defaultTrackId={defaultTrackId} />
+      <aside className="player-side-card player-weather-card" aria-label="Debiganj current weather">
+        <small><Globe2 size={13}/> WEATHER · DEBIGANJ</small>
+        <strong>{weather ? `${Math.round(weather.current.temperature_2m)}°C` : weatherError ? "Unavailable" : "Loading…"}</strong>
+        <span>{weather ? `${weatherLabel(weather.current.weather_code)} · Humidity ${Math.round(weather.current.relative_humidity_2m)}%` : weatherError ? "Check your connection" : "Current conditions"}</span>
+      </aside>
+    </div>
+  );
 }
 function AIChat(){
  const [messages,setMessages]=useState([{role:"assistant",content:"Hello! I’m Antor AI. কী জানতে চাও? এখানে লিখো—আমি সাহায্য করব।"}]);
