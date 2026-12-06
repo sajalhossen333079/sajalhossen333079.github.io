@@ -1102,10 +1102,10 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
         className="ar-music-visual"
         aria-hidden="true"
         style={isPlaying ? {
-          width: 84,
-          minWidth: 84,
-          height: 84,
-          flex: "0 0 84px",
+          width: 96,
+          minWidth: 96,
+          height: 96,
+          flex: "0 0 96px",
           borderRadius: "50%",
           overflow: "hidden",
           padding: 0,
@@ -1116,21 +1116,23 @@ function MusicPlayer({ tracks = [], defaultTrackId = "" }) {
         } : undefined}
       >
         {isPlaying ? (
+          // Keep this as a direct animated GIF <img>; CSS clips it into a circular sticker.
           <img
             className="ar-music-gif"
             src="https://raw.githubusercontent.com/sajalhossen333079/sajalhossen333079.github.io/main/antor_rift.gif"
             alt=""
-            width="84"
-            height="84"
+            width="96"
+            height="96"
             decoding="async"
             style={{
               display: "block",
-              width: 84,
-              height: 84,
+              width: 96,
+              height: 96,
               maxWidth: "none",
               borderRadius: "50%",
-              objectFit: "contain",
+              objectFit: "cover",
               objectPosition: "center",
+              overflow: "hidden",
               padding: 4,
               boxSizing: "border-box",
               background: "transparent",
